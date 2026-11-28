@@ -139,6 +139,29 @@ import Testing
         #expect(m.displayMode.description == "Hi-res")
     }
 
+    @Test func loresColourLines() {
+        let m = iie()
+        for s: UInt16 in [0xC050, 0xC052, 0xC054, 0xC056] { _ = m.cpu.read(s) }
+        #expect(m.displayMode.description == "Lo-res")
+        m.cpu.write(0x0400, 0xF9); m.cpu.write(0x0401, 0xF9)   // orange (9) over white (15), 2 blocks
+        let filled = m.screenPixels(style: .filled)
+        #expect(filled[0 ..< 28].allSatisfy { $0 == Screen.loresColours[9] } && filled[28] == Screen.black)
+        // Color: orange's lit dots (2, 3, 6, 7, … 27) in it, the gaps between them dark, black around
+        let color = m.screenPixels(style: .color)
+        for line in 0 ..< 4 {
+            let o = line * 560
+            #expect(color[o ..< o + 2].allSatisfy { $0 == Screen.black })
+            #expect((2 ..< 28).allSatisfy { color[o + $0] == ($0 & 2 != 0 ? Screen.loresColours[9] : Screen.loresGapColours[9]) })
+            #expect(color[o + 28 ..< o + 40].allSatisfy { $0 == Screen.black })
+        }
+        #expect(color[4 * 560 + 2 ..< 4 * 560 + 26].allSatisfy { $0 == Screen.white })
+        // Mono: the same dots in green – orange's lines, white solid, black around
+        let mono = m.screenPixels(style: .monochrome)
+        #expect((0 ..< 28).allSatisfy { mono[$0] == ($0 & 2 != 0 ? Screen.green : Screen.black) })
+        #expect(mono[28 ..< 40].allSatisfy { $0 == Screen.black })
+        #expect(mono[4 * 560 ..< 4 * 560 + 28].allSatisfy { $0 == Screen.green })
+    }
+
     @Test func rgbCardModes() {
         let m = iie()
         for s: UInt16 in [0xC050, 0xC052, 0xC057] { _ = m.cpu.read(s) }

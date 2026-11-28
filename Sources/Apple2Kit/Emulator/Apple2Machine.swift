@@ -4,7 +4,9 @@ import MOS6502
 /// An Apple ][ or ][+ with 48K and a 16K language card in slot 0, or an
 /// Apple //e (unenhanced, or enhanced with a 65C02) with 128K: an extended
 /// 80-column card in its aux slot; and a Disk II card in slot 6, on the
-/// `MOS6502` CPU.
+/// `MOS6502` CPU.  A mouse card (slot 4) and a hard disk controller (slot
+/// 7) are there to switch on (`mouseEnabled`, `hardDiskEnabled`); the
+/// cards are in Peripheral/.
 ///
 /// $0000-$BFFF is the CPU's own flat memory (`cpu.mem`); $C000-$CFFF goes
 /// through `read`/`write` (the CPU's I/O pages): the soft switches and the
@@ -63,12 +65,14 @@ public nonisolated final class Apple2Machine {
     public static let clock = 1_020_484.0
     /// Cycles of one video frame: 65 a line, 262 lines.
     public static let cyclesPerFrame = 65 * 262
-    static let diskSlot = 6
 
     public let model: Model
     public let cpu: CPU6502
     public private(set) var disk = DiskII()
     public private(set) var video = VideoMode()
+    /// Annunciators 0-2 on ($C058-$C05D, off at even addresses): bits 0-2.
+    /// The 4th is `video.dhires` (on: DHIRES off).
+    public private(set) var annunciators: UInt8 = 0
     /// Nil: none (the language card's RAM in its place).
     private let rom: [UInt8]?
     private let diskROM: [UInt8]?
@@ -115,6 +119,20 @@ public nonisolated final class Apple2Machine {
             if mouseEnabled { resetMouse() }
             putROMPage(MouseCard.slot)
             for call in MouseCard.Call.allCases { refreshTrap(call.entry) }
+        }
+    }
+    /// The hard disk controller in slot 7 (`HardDiskCard`), there while
+    /// `hardDiskEnabled`; its image (`attachHardDisk`) stays when it's out.
+    public private(set) var hardDisk = HardDiskCard()
+    /// The hard disk controller is in slot 7: its ROM page there, its
+    /// firmware run.  The autostart ROM boots it before the Disk II (it
+    /// scans from slot 7 down); with no image it goes on to slot 6.
+    public var hardDiskEnabled = false {
+        didSet {
+            guard hardDiskEnabled != oldValue else { return }
+            putROMPage(HardDiskCard.slot)
+            refreshTrap(HardDiskCard.Entry.boot)
+            refreshTrap(HardDiskCard.Entry.driver)
         }
     }
     /// How many vertical blanks have begun (`step`, for the mouse card's interrupt).
@@ -180,8 +198,9 @@ public nonisolated final class Apple2Machine {
     /// The CPU cycle of every click since the last `takeClicks`, when not
     /// nil (the app's sound: `SpeakerStream`).
     public var clicks: [UInt64]?
-    /// The Disk II boot ROM stays out of $C600 until the code reads the
-    /// keyboard (`startBASIC`), so the autostart ROM finds no disk to boot.
+    /// The Disk II boot ROM stays out of $C600 (and the hard disk's out of
+    /// $C700) until the code reads the keyboard (`startBASIC`), so the
+    /// autostart ROM finds no disk to boot.
     private var diskROMHidden = false
 
     /// A machine of `model`; `rom` nil: none, the language card's RAM in its
@@ -203,7 +222,7 @@ public nonisolated final class Apple2Machine {
         for page in 0xC0 ... 0xFF { cpu.ioPages[page] = true }
         cpu.ioRead = { [unowned self] in read($0) }
         cpu.ioWrite = { [unowned self] in write($0, $1) }
-        cpu.onTrap = { [unowned self] pc in runMouseFirmware(at: pc) || runHooks(at: pc) || onTrap?(pc) == true }
+        cpu.onTrap = { [unowned self] pc in runMouseFirmware(at: pc) || runHardDiskFirmware(at: pc) || runHooks(at: pc) || onTrap?(pc) == true }
         cpu.onCall = { [unowned self] in runNative(at: $0) }
         // The kit's: `onPageWrite`'s (it watches $20-$5F).
         cpu.onWrite = { [unowned self] a, old, new in pageWritten(a, old: old, new: new) }
@@ -228,6 +247,7 @@ public nonisolated final class Apple2Machine {
         mapLanguageCard()
         for slot in 1 ... 7 where hasCard(slot) { putROMPage(slot) }     // the mouse card's too
         video = VideoMode()
+        annunciators = 0
         keyboard = Keyboard(repeats: isIIe)
         resetMouse()
         typeAhead = []
@@ -349,6 +369,41 @@ public nonisolated final class Apple2Machine {
         return true
     }
 
+    // MARK: the hard disk
+
+    /// Puts `image` in the hard disk controller's drive, or takes the one
+    /// there out (nil): ProDOS sees it at its next call (a STATUS, a read);
+    /// a boot needs it in first.  The blocks written to the one taken out
+    /// that the host hasn't taken (`takeHardDiskWrites`) go with it.
+    public func attachHardDisk(_ image: HardDiskImage?) {
+        hardDisk.attach(image)
+    }
+
+    /// The hard disk's blocks written since the last call, in order, for
+    /// the host to put in its file (they are in `hardDisk.image`).
+    public func takeHardDiskWrites() -> [Int] {
+        hardDisk.takeWritten()
+    }
+
+    /// The card's boot or driver at `pc`, while it is in: run, the driver
+    /// returned from like RTS with the error in A and the carry (set: an
+    /// error); the boot runs the boot block, or goes on with the slot scan
+    /// ($FABA, the autostart ROM's next slot down) where it came from
+    /// there, else to slot 6.
+    private func runHardDiskFirmware(at pc: UInt16) -> Bool {
+        guard hardDiskEnabled, pc == HardDiskCard.Entry.boot || pc == HardDiskCard.Entry.driver else { return false }
+        if pc == HardDiskCard.Entry.driver {
+            let error = hardDisk.run(cpu)
+            cpu.a = error
+            cpu.p = error != 0 ? cpu.p | CPU6502.Flag.carry : cpu.p & ~CPU6502.Flag.carry
+            cpu.returnFromSubroutine()
+        } else if !hardDisk.boot(cpu, buttonDown: gamePort.button(0)) {
+            let scanning = model != .apple2 && cpu.mem[0] == 0 && cpu.mem[1] == UInt8(HardDiskCard.rom >> 8)
+            cpu.pc = scanning ? 0xFABA : UInt16(0xC000 | DiskII.slot << 8)
+        }
+        return true
+    }
+
     // MARK: keyboard
 
     /// A key typed: its ASCII code (0-127) in the latch, as from a key
@@ -447,8 +502,10 @@ public nonisolated final class Apple2Machine {
         if a < 0xC100 { return io(a, write: false, value: 0) }
         if isIIe, let byte = internalROM(a) { return byte }
         let slot = Int(a >> 8) - 0xC0
-        if slot < 8, hasCard(slot) { return cpu.mem[Int(a)] }         // its ROM page (`insert`)
-        if slot == Apple2Machine.diskSlot, disk.hasDisk, !diskROMHidden, let diskROM { return diskROM[Int(a & 0xFF)] }
+        if slot < 8, hasCard(slot) {                                   // its ROM page (`insert`)
+            return slot == HardDiskCard.slot && hardDiskEnabled && diskROMHidden ? 0 : cpu.mem[Int(a)]
+        }
+        if slot == DiskII.slot, disk.hasDisk, !diskROMHidden, let diskROM { return diskROM[Int(a & 0xFF)] }
         return 0                                // empty slots, no $C800 ROM
     }
 
@@ -655,6 +712,10 @@ public nonisolated final class Apple2Machine {
         case 0x5:
             let was = video
             video.set(low & 0xF)
+            if case 8 ... 0xD = low & 0xF {
+                let bit: UInt8 = 1 << ((low & 7) >> 1)
+                annunciators = low & 1 != 0 ? annunciators | bit : annunciators & ~bit
+            }
             // the //e's 80STORE: PAGE2 (and HIRES) pick the bank of the text and hi-res page 1
             if iie.store80, video.page2 != was.page2 || video.hires != was.hires { mapAuxMemory() }
         case 0x6:
@@ -669,7 +730,7 @@ public nonisolated final class Apple2Machine {
         case 0x8:
             languageCard.access(low, write: write)
             mapLanguageCard()
-        case 0x8 + Apple2Machine.diskSlot:
+        case 0x8 + DiskII.slot:
             return disk.access(low & 0xF, write: write, value: value, cycles: cpu.cycles)
         case 0x9 ... 0xF:
             return cards[(low >> 4) - 8]?.access(low & 0xF, write: write, value: value, cycles: cpu.cycles) ?? 0
@@ -707,6 +768,29 @@ public nonisolated final class Apple2Machine {
 
     var languageCardState: String { languageCard.description }
 
+    /// The soft switches as they are, for a debugger's view.
+    public var switches: Switches {
+        Switches(video: video, annunciators: (0 ..< 4).map { $0 == 3 ? !video.dhires : annunciators >> $0 & 1 != 0 },
+                 store80: iie.store80, ramRead: iie.ramRead, ramWrite: iie.ramWrite, intCXROM: iie.intCXROM,
+                 altZP: iie.altZP, slotC3ROM: iie.slotC3ROM, languageCardBank2: languageCard.bank2,
+                 languageCardReadsRAM: languageCard.readsRAM, languageCardWritesRAM: languageCard.writesRAM)
+    }
+
+    /// Throws the soft switch at `address` ($C000-$C0FF) as a program does:
+    /// the //e's $C000-$C00F written (with 0), the others read – a language
+    /// card's odd switch twice, which enables writing to its RAM.  A slot's
+    /// switches ($C090-$C0FF) are left alone.
+    public func throwSwitch(_ address: UInt16) {
+        let low = Int(address & 0xFF)
+        guard address & 0xFF00 == 0xC000, low < 0x90 else { return }
+        if low < 0x10 {
+            if isIIe { _ = io(address, write: true, value: 0) }
+        } else {
+            _ = io(address, write: false, value: 0)
+            if low >> 4 == 0x8, low & 1 != 0 { _ = io(address, write: false, value: 0) }
+        }
+    }
+
     /// The //e's switches that are on: "RAMWRT 80STORE INTCXROM".
     var iieState: String {
         let on = [("80STORE", iie.store80), ("RAMRD", iie.ramRead), ("RAMWRT", iie.ramWrite), ("ALTZP", iie.altZP),
@@ -735,19 +819,21 @@ public nonisolated final class Apple2Machine {
         }
     }
 
-    /// Puts `card` in `slot` (1-7, not the Disk II's 6), or takes the card
+    /// Puts `card` in `slot` (1-7, not the Disk II's 6, the mouse card's 4
+    /// or the hard disk's 7), or takes the card
     /// there out (nil): its ROM page is read at $Cn00-$CnFF, its switches
     /// are $C080 + slot × 16 on.
     public func insert(_ card: Apple2Card?, slot: Int) {
-        precondition((1 ... 7).contains(slot) && slot != Apple2Machine.diskSlot && slot != MouseCard.slot,
-                     "slots 1-7 but the Disk II's and the mouse card's")
+        precondition((1 ... 7).contains(slot) && ![DiskII.slot, MouseCard.slot, HardDiskCard.slot].contains(slot),
+                     "slots 1-7 but the Disk II's, the mouse card's and the hard disk's")
         cards[slot] = card
         putROMPage(slot)
     }
 
-    /// A card is in `slot`: one inserted, or the mouse card while enabled.
+    /// A card is in `slot`: one inserted, or the mouse card or the hard
+    /// disk controller while enabled.
     private func hasCard(_ slot: Int) -> Bool {
-        cards[slot] != nil || slot == MouseCard.slot && mouseEnabled
+        cards[slot] != nil || slot == MouseCard.slot && mouseEnabled || slot == HardDiskCard.slot && hardDiskEnabled
     }
 
     /// A card's ROM page lies in `cpu.mem` at $Cn00 (the CPU reads it
@@ -755,7 +841,9 @@ public nonisolated final class Apple2Machine {
     /// is zeros.
     private func putROMPage(_ slot: Int) {
         let page = 0xC000 | slot << 8
-        let bytes = slot == MouseCard.slot && mouseEnabled ? MouseCard.romPage : cards[slot]?.romPage ?? []
+        let bytes = slot == MouseCard.slot && mouseEnabled ? MouseCard.romPage
+            : slot == HardDiskCard.slot && hardDiskEnabled ? HardDiskCard.romPage
+            : cards[slot]?.romPage ?? []
         precondition(bytes.isEmpty || bytes.count == 0x100, "a card's ROM page is 256 bytes")
         cpu.mem.replaceSubrange(page ..< page + 0x100, with: bytes.isEmpty ? [UInt8](repeating: 0, count: 0x100) : bytes)
     }
@@ -795,6 +883,7 @@ public nonisolated final class Apple2Machine {
         c.cards = cards
         c.disk = disk.copy()
         c.video = video
+        c.annunciators = annunciators
         c.iie = iie
         c.keyboard = keyboard
         c.typeAhead = typeAhead
@@ -802,6 +891,8 @@ public nonisolated final class Apple2Machine {
         c.gamePort = gamePort
         c.mouseEnabled = mouseEnabled           // first: putting the card in resets it
         c.mouse = mouse
+        c.hardDiskEnabled = hardDiskEnabled
+        c.hardDisk = hardDisk
         c.hooks = hooks
         for address in hooks.hooked { c.refreshTrap(address) }
         c.verticalBlanks = verticalBlanks
@@ -821,15 +912,16 @@ public nonisolated final class Apple2Machine {
                      ioPages: restingIOPages, ioWritePages: cpu.ioWritePages, banks: Data(banks),
                      auxInMemory: auxInMemory, otherLanguageCardRAM: Data(otherLanguageCardRAM),
                      languageCard: languageCard, mappedBank2: mappedBank2, iie: iie, video: video,
-                     diskROMHidden: diskROMHidden, disk: disk.state, keyboard: keys, typeAhead: Data(typeAhead),
+                     annunciators: annunciators, diskROMHidden: diskROMHidden, disk: disk.state, keyboard: keys, typeAhead: Data(typeAhead),
                      nextTypedKey: nextTypedKey, gamePort: gamePort, mouseEnabled: mouseEnabled, mouse: mouse,
-                     verticalBlanks: verticalBlanks, speakerClicks: speakerClicks)
+                     hardDiskEnabled: hardDiskEnabled, verticalBlanks: verticalBlanks, speakerClicks: speakerClicks)
     }
 
     /// Puts the machine in `state`, one of a machine of this model; throws
     /// (`State.Problem`), the machine as it was, for another version, model,
     /// or a state that doesn't add up.  The host's cards, hooks and traps
-    /// stay as they are; `clicks` starts again (empty, if it was there).
+    /// stay as they are, and the hard disk's image (the state has none);
+    /// `clicks` starts again (empty, if it was there).
     public func restore(_ state: State) throws {
         guard state.version == State.currentVersion else { throw State.Problem.otherVersion(state.version) }
         guard state.model == model.rawValue else { throw State.Problem.otherModel(state.model) }
@@ -840,6 +932,7 @@ public nonisolated final class Apple2Machine {
               state.disk.isValid
         else { throw State.Problem.damaged }
         mouseEnabled = state.mouseEnabled       // first: putting the card in resets it
+        hardDiskEnabled = state.hardDiskEnabled ?? false
         cpu.mem = [UInt8](state.memory)
         for slot in 1 ... 7 where hasCard(slot) { putROMPage(slot) }     // this machine's cards
         cpu.ioPages = state.ioPages
@@ -854,6 +947,7 @@ public nonisolated final class Apple2Machine {
         mappedBank2 = state.mappedBank2
         iie = state.iie
         video = state.video
+        annunciators = state.annunciators ?? 0
         diskROMHidden = state.diskROMHidden
         disk.restore(state.disk)
         keyboard = state.keyboard
@@ -1010,6 +1104,42 @@ public nonisolated struct VideoMode: Equatable, Sendable, Codable, CustomStringC
         default: break                          // the other annunciators
         }
         if n & 0xE == 0xE { an3Off = n == 0xE }
+    }
+}
+
+/// The soft switches at a moment (`Apple2Machine.switches`): the display's,
+/// the annunciators, the //e's for memory and ROM, the language card's.
+public nonisolated struct Switches: Equatable, Sendable {
+    /// $C050-$C057, $C05E/F, and the //e's 80COL ($C00C/D) and ALTCHARSET
+    /// ($C00E/F) – PAGE2 as set (with 80STORE on, page 1 is shown).
+    public var video = VideoMode()
+    /// Annunciators 0-3 on ($C058-$C05F); the 4th is DHIRES off.
+    public var annunciators = [false, false, false, true]
+    /// The //e's: 80STORE ($C000/1), RAMRD (aux read, $C002/3), RAMWRT (aux
+    /// written, $C004/5), INTCXROM ($C006/7), ALTZP ($C008/9), SLOTC3ROM ($C00A/B).
+    public var store80 = false, ramRead = false, ramWrite = false, intCXROM = false
+    public var altZP = false, slotC3ROM = false
+    /// The language card ($C080-$C08F): $D000 bank 2 (else 1), RAM read at
+    /// $D000-$FFFF (else ROM), RAM written.
+    public var languageCardBank2 = true, languageCardReadsRAM = false, languageCardWritesRAM = true
+
+    public init() {}
+
+    init(video: VideoMode, annunciators: [Bool], store80: Bool, ramRead: Bool, ramWrite: Bool, intCXROM: Bool,
+         altZP: Bool, slotC3ROM: Bool, languageCardBank2: Bool, languageCardReadsRAM: Bool,
+         languageCardWritesRAM: Bool) {
+        (self.video, self.annunciators) = (video, annunciators)
+        (self.store80, self.ramRead, self.ramWrite, self.intCXROM) = (store80, ramRead, ramWrite, intCXROM)
+        (self.altZP, self.slotC3ROM) = (altZP, slotC3ROM)
+        (self.languageCardBank2, self.languageCardReadsRAM, self.languageCardWritesRAM)
+            = (languageCardBank2, languageCardReadsRAM, languageCardWritesRAM)
+    }
+
+    /// The language card's switch for a bank and what is read and written:
+    /// $C080-$C08F (an odd one is thrown twice to enable writing).
+    public static func languageCardAddress(bank2: Bool, readsRAM: Bool, writesRAM: Bool) -> UInt16 {
+        let n = writesRAM ? (readsRAM ? 3 : 1) : (readsRAM ? 0 : 2)
+        return 0xC080 | UInt16(n | (bank2 ? 0 : 8))
     }
 }
 

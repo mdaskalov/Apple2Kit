@@ -2,8 +2,10 @@
 
 An Apple ][ or ][+ with 48K of RAM, a 16K language card in slot 0 and a
 Disk II controller in slot 6; or a //e (unenhanced or enhanced) with 128K:
-64K and an extended 80‑column card (*The //e*, below). Code:
-`Sources/Apple2Kit/Emulator/Apple2Machine.swift`.
+64K and an extended 80‑column card (*The //e*, below); a mouse card (slot
+4, *Mouse*, below) and a hard disk controller (slot 7, HardDisk.md) to put
+in. Code: `Sources/Apple2Kit/Emulator/Apple2Machine.swift`, the cards in
+`Sources/Apple2Kit/Peripheral/`.
 
 ## Memory map
 
@@ -89,7 +91,7 @@ where nothing drives the bus. There is no floating‑bus emulation.
 | $C070 | R/W | start the paddle timers |
 | $C07F | R | the //e: DHIRES in bit 7 (RDDHIRES) |
 | $C080‑$C08F | R/W | language card (below) |
-| $C090‑$C0FF | | slot n I/O at $C080 + n × $10; slot 6 = $C0E0‑$C0EF: the Disk II (DiskII.md); slot 4: the mouse card (Mouse, below) |
+| $C090‑$C0FF | | slot n I/O at $C080 + n × $10; slot 6 = $C0E0‑$C0EF: the Disk II (DiskII.md); slot 4: the mouse card (Mouse, below); slot 7: the hard disk controller has none (HardDisk.md) |
 
 ## Language card ($C080‑$C08F)
 
@@ -223,15 +225,16 @@ not `cpu.step`. A call takes no time.
 
 `Screen.render` draws the screen from memory once per frame, in the mode the
 switches are in at that moment. It draws the video's dots: 560 × 192, two
-dots a pixel, shown twice as high (560:384). Text and lo‑res use two dots a
-pixel. Hi‑res needs the dots, because a byte with the palette bit set is
-shown half a pixel to the right. Three styles (`Screen.Style`, `Apple2View`'s `style`):
+dots a pixel, shown twice as high (560:384). Text uses two dots a pixel.
+Hi‑res needs the dots, because a byte with the palette bit set is shown half
+a pixel to the right, and lo‑res and double hi‑res *Color* because a
+colour lies on them as a pattern of lit dots. Three styles (`Screen.Style`, `Apple2View`'s `style`):
 
-| Style | Hi‑res | Double hi‑res | Text, lo‑res |
-|---|---|---|---|
-| Color | colours with dark gaps, the half‑pixel shift | a colour a dot, dark gaps, fringes | white text, 16 colours |
-| Color Filled | colours filled in, no shift | 140 pixels of 4 dots | white text, 16 colours |
-| Mono | green dots, the half‑pixel shift | green dots | green |
+| Style | Hi‑res | Double hi‑res | Lo‑res | Text |
+|---|---|---|---|---|
+| Color | colours with dark gaps, the half‑pixel shift | a colour a dot, dark gaps, fringes | 16 colours, their dots lit, dark gaps, fringes | white |
+| Color Filled | colours filled in, no shift | 140 pixels of 4 dots | 16 colours, solid | white |
+| Mono | green dots, the half‑pixel shift | green dots | the colours' dots in green (lines down a block) | green |
 
 **Text rows** are interleaved: row r starts at
 `page + (r mod 8) × $80 + (r div 8) × $28`. Bytes $x78‑$x7F of each $80 are
@@ -344,7 +347,37 @@ then main's, 7 dots wide; an aux block's colour is its nibble rotated a bit
 to the left, as AppleWin has it (it is 7 dots, a phase of 3, ahead).
 
 **Lo‑res:** each text byte is two blocks, low nibble on top. 16 colours
-(`Screen.loresColours`).
+(`Screen.loresRGB`), from their luma and chroma (`Screen.loresYIQ`: Y in
+quarters, I and Q in halves) by the NTSC YIQ matrix, the chroma at 0.52
+(`Screen.chroma`), clipped:
+
+| n | Colour | Y | I | Q | RGB |
+|---|---|---|---|---|---|
+| 0 | black | 0 | 0 | 0 | 0, 0, 0 |
+| 1 | magenta | 0.25 | 0.5 | 0.5 | 168, 3, 103 |
+| 2 | dark blue | 0.25 | −0.5 | 0.5 | 42, 39, 250 |
+| 3 | purple (hi‑res violet) | 0.5 | 0 | 1 | 210, 42, 255 |
+| 4 | dark green | 0.25 | −0.5 | −0.5 | 0, 125, 24 |
+| 5 | grey 1 | 0.5 | 0 | 0 | 128, 128, 128 |
+| 6 | medium blue (hi‑res blue) | 0.5 | −1 | 0 | 1, 164, 255 |
+| 7 | light blue | 0.75 | −0.5 | 0.5 | 169, 166, 255 |
+| 8 | brown | 0.25 | 0.5 | −0.5 | 86, 89, 0 |
+| 9 | orange (hi‑res orange) | 0.5 | 1 | 0 | 254, 91, 0 |
+| 10 | grey 2 | 0.5 | 0 | 0 | 128, 128, 128 |
+| 11 | pink | 0.75 | 0.5 | 0.5 | 255, 130, 231 |
+| 12 | light green (hi‑res green) | 0.5 | 0 | −1 | 45, 213, 0 |
+| 13 | yellow | 0.75 | 0.5 | −0.5 | 213, 216, 5 |
+| 14 | aquamarine | 0.75 | −0.5 | −0.5 | 87, 252, 152 |
+| 15 | white | 1 | 0 | 0 | 255, 255, 255 |
+
+Hi‑res's four colours (`Screen.hiresRGB`) and double hi‑res's sixteen are
+these. *Color Filled* draws each block solid in its colour.
+*Color* draws it as a composite monitor shows it, the same as double
+hi‑res *Color*: the colour lies on the block's dots as its bits (dot d
+shows bit (d + 1) mod 4, as above), lit dots in the colour, unlit ones
+between them at 40 % (`gapShade`). Every colour but black and white gets
+the vertical lines hi‑res *Color* shows, and colours fringe where blocks
+meet.
 
 **Hi‑res lines:** line y starts at
 `page + (y mod 8) × $400 + ((y div 8) mod 8) × $80 + (y div 64) × $28`.

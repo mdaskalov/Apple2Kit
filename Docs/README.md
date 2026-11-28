@@ -12,6 +12,7 @@ Emulator.md). The aim is simple and readable code, not perfect rendering.
 | [../README.md](../README.md) | using the package: the model, the view, an example |
 | [Hardware.md](Hardware.md) | the machine as emulated: memory map, ROMs, soft switches, language card, keyboard, game I/O, the display's memory and character codes |
 | [DiskII.md](DiskII.md) | the Disk II: switches, stepper, the nibble track, 6‑and‑2, sector orders, image formats, the timing model and why, writing |
+| [HardDisk.md](HardDisk.md) | the hard disk controller: its ROM page, the boot and the slot scan, ProDOS's block driver, `.hdv`/`.2mg`, writing in place |
 | [Emulator.md](Emulator.md) | the code: files, the MOS6502 package, the run loop, sound, inputs, binaries, the headless runner, how to add things (bit‑level timing) |
 | [Natives.md](Natives.md) | a program's memory by name, for a host that runs Swift in place of some of its 6502 code: symbol maps (one a build of the program), fingerprints of a routine's code, `RAM`, symbol files for the debugger |
 | [../Data/README.md](../Data/README.md) | the scripts: headless runner, disk catalog/extract/list, disassembler, hex dump, hi‑res to PNG, the font |
@@ -26,12 +27,18 @@ Emulator.md). The aim is simple and readable code, not perfect rendering.
   the enhanced //e's MouseText, its firmware (Hardware.md, *The //e*).
 * **Disk II** in slot 6, two drives: `.dsk`/`.do`/`.po` (sector order
   detected), `.nib` and `.woz` (WOZ 1 and 2; saved as WOZ2). Reading and
-  writing work. Written disks stay in memory until saved
-  (`diskFileData(drive:)`). The motor keeps spinning for 1 s after it is
+  writing work. Disks go in write‑protected (`setWriteProtected(_:drive:)`);
+  off, what is written goes into the disk's file as the drive stops
+  (`flushDisks()`), and `diskFileData(drive:)` gives a copy to save. The motor keeps spinning for 1 s after it is
   switched off, as on the real card. The disk turns with
   the CPU's clock; a `.woz` is read bit by bit through the card's
   sequencer, at its bit timing, with bit slips and weak bits (DiskII.md,
   *Timing*).
+* **Cards** (Sources/Apple2Kit/Peripheral/, each with its slot): the Disk II
+  (6, always in), a mouse card (4, `mouse`; Hardware.md, *Mouse*) and a
+  hard disk controller (7, `hardDisk`; HardDisk.md): a ProDOS block device
+  for a `.hdv`/`.po`/`.2mg` of up to 32 MB, booted before the floppy,
+  written in place.
 * **Saved state:** `savedState()` / `restore(_:)`, the whole machine with
   its disks as data, for an app the system may end in the background
   (Emulator.md, *Inputs, disks and binaries*).

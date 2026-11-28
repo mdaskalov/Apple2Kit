@@ -25,13 +25,26 @@ public final class Apple2 {
     /// CPU cycles a second (`Apple2Machine.clock`).
     public static let clock = Apple2Machine.clock
 
+    /// The 6502's registers at a moment.
+    public struct Registers: Equatable, Sendable {
+        public var pc: UInt16 = 0
+        public var a: UInt8 = 0, x: UInt8 = 0, y: UInt8 = 0, sp: UInt8 = 0xFF, p: UInt8 = 0
+    }
+
     /// What a status bar shows of a drive.
     public struct DriveStatus: Equatable, Sendable {
         public var name: String?
         public var track = 0
         public var spinning = false
+        /// Written to since it was put in or saved, not yet in its file.
         public var modified = false
         public var format = ""
+        /// Its write-protect switch is on: DOS says `WRITE PROTECTED`
+        /// (`setWriteProtected`).
+        public var writeProtected = false
+        /// It can't be written: the image says so (a `.woz`), or its file
+        /// can't be (the switch stays on).
+        public var locked = false
     }
 
     /// The hardware: CPU, memory, switches, drives, cards (`Apple2Machine`).
@@ -65,6 +78,15 @@ public final class Apple2 {
             if !mouse { mouseRemainder = (0, 0) }
         }
     }
+    /// A hard disk controller in slot 7 (`Apple2Machine.hardDiskEnabled`);
+    /// kept when the model changes, with its image (`attachHardDisk`).  The
+    /// autostart ROM boots its image first, else drive 1 as ever; ProDOS
+    /// finds the card as it starts: put it in before booting (or restart).
+    public var hardDisk = false {
+        didSet { machine.hardDiskEnabled = hardDisk }
+    }
+    /// The hard disk image attached: its name; nil: none.
+    public private(set) var hardDiskName: String?
     /// The host's pointer is captured for the mouse card (macOS: hidden and
     /// held still from a click in the screen until ⌘ is pressed or the
     /// window goes to the back).  For an app to say how to let it go.
@@ -87,6 +109,10 @@ public final class Apple2 {
     // status, refreshed a few times a second
     public private(set) var drives = [DriveStatus(), DriveStatus()]
     public private(set) var registers = ""
+    /// The CPU's registers (`registers` as text).
+    public private(set) var cpuRegisters = Registers()
+    /// The soft switches (`Apple2Machine.switches`).
+    public private(set) var switches = Switches()
     /// MHz, measured.
     public private(set) var speed = 0.0
     public private(set) var videoMode = ""
@@ -101,9 +127,18 @@ public final class Apple2 {
     @ObservationIgnored private let soundPlayer = SoundPlayer()
     /// The fractions of a count `moveMouse` hasn't moved yet.
     @ObservationIgnored private var mouseRemainder = (x: 0.0, y: 0.0)
+    /// The hard disk image's file (`flushHardDisk` writes to it), and
+    /// whether its security-scoped access was started (to stop at detach).
+    @ObservationIgnored private var hardDiskFile: (url: URL, scoped: Bool)?
+    /// By drive: the file its disk came from (`flushDisks` writes to it),
+    /// whether its security-scoped access was started, and whether it can
+    /// be written.
+    @ObservationIgnored private var diskFiles: [(url: URL, scoped: Bool, writable: Bool)?] = [nil, nil]
 
     /// The disk image files it takes.
     public static let diskTypes = ["dsk", "do", "po", "nib", "woz"].compactMap { UTType(filenameExtension: $0) }
+    /// The hard disk image files it takes (`attachHardDisk`).
+    public static let hardDiskTypes = ["hdv", "po", "2mg"].compactMap { UTType(filenameExtension: $0) }
 
     /// Where the ROMs come from (`ROMs.Source`).
     public let roms: ROMs.Source
@@ -144,7 +179,11 @@ public final class Apple2 {
             if fastDisk { runAhead() }
         }
         frameCount += 1
-        if frameCount % 6 == 0 { refreshStatus(at: time) }
+        if frameCount % 6 == 0 {
+            refreshStatus(at: time)
+            flushHardDisk()
+            for i in 0 ..< 2 where !(drives[i].spinning) { flushDisk(i) }
+        }
         return machine.screenImage(style: style)
     }
 
@@ -183,9 +222,15 @@ public final class Apple2 {
         let spinning = disk.motorOn(at: machine.cpu.cycles)
         drives = disk.drives.enumerated().map { i, d in
             DriveStatus(name: d.image?.name, track: d.track, spinning: spinning && disk.selected == i,
-                        modified: d.image?.isModified ?? false, format: d.image?.format.rawValue ?? "")
+                        modified: d.image?.isModified ?? false, format: d.image?.format.rawValue ?? "",
+                        writeProtected: d.image != nil && d.writeProtected,
+                        locked: d.image?.isWriteProtected ?? false || diskFiles[i]?.writable == false)
         }
         let c = machine.cpu
+        let r = Registers(pc: c.pc, a: c.a, x: c.x, y: c.y, sp: c.sp, p: c.p)
+        if r != cpuRegisters { cpuRegisters = r }
+        let s = machine.switches
+        if s != switches { switches = s }
         registers = "PC \(hex(c.pc, 4))  A \(hex(c.a))  X \(hex(c.x))  Y \(hex(c.y))  SP \(hex(c.sp))  P \(flags(c.p))"
         let v = machine.displayMode
         videoMode = v.description + (v.page2 ? " · page 2" : "")
@@ -236,6 +281,13 @@ public final class Apple2 {
         speedSample = nil
     }
 
+    /// Throws the soft switch at `address` (`Apple2Machine.throwSwitch`),
+    /// running or paused: the screen shows it at once.
+    public func throwSwitch(_ address: UInt16) {
+        machine.throwSwitch(address)
+        refreshStatus(at: mediaTime())
+    }
+
     /// One instruction, while paused.
     public func step() {
         guard paused else { return }
@@ -249,8 +301,14 @@ public final class Apple2 {
             let new = try ROMs.machine(model, roms: roms)
             new.clicks = []
             new.mouseEnabled = mouse
+            new.hardDiskEnabled = hardDisk
+            flushHardDisk()
+            new.attachHardDisk(machine.hardDisk.image)
             for i in 0 ..< 2 {
-                if let image = machine.disk.eject(drive: i) { new.disk.insert(image, drive: i) }
+                if let image = machine.disk.eject(drive: i) {
+                    new.disk.insert(image, drive: i)
+                    new.disk.drives[i].writeProtected = machine.disk.drives[i].writeProtected
+                }
             }
             machine = new
             resume()
@@ -341,42 +399,163 @@ public final class Apple2 {
 
     // MARK: disks
 
-    /// Puts the image at `url` in drive `drive` (0 or 1); `boot`: and power
-    /// cycles to boot it.
+    /// Puts the image at `url` in drive `drive` (0 or 1), write-protected;
+    /// `boot`: and power cycles to boot it.  With the protection off
+    /// (`setWriteProtected`), what is written goes into the file as the
+    /// drive stops (`flushDisks`).
     public func insert(_ url: URL, drive: Int = 0, boot: Bool = false) {
+        closeDiskFile(drive)            // what was written to the disk there first: it may be this file
         let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
-            insert(try DiskImage(name: url.lastPathComponent, data: [UInt8](Data(contentsOf: url))),
-                   drive: drive, boot: boot)
+            let image = try DiskImage(name: url.lastPathComponent, data: [UInt8](Data(contentsOf: url)))
+            insert(image, drive: drive, boot: boot)
+            diskFiles[drive] = (url, scoped, FileManager.default.isWritableFile(atPath: url.path))
+            refreshStatus(at: mediaTime())
         } catch {
+            if scoped { url.stopAccessingSecurityScopedResource() }
             message = error.localizedDescription
         }
     }
 
-    /// Puts `image` in drive `drive` (0 or 1); `boot`: and power cycles to
-    /// boot it.
+    /// Puts `image` in drive `drive` (0 or 1), write-protected, without a
+    /// file (what is written stays in the image: `diskFileData`); `boot`: and
+    /// power cycles to boot it.
     public func insert(_ image: DiskImage, drive: Int = 0, boot: Bool = false) {
+        closeDiskFile(drive)
         machine.disk.insert(image, drive: drive)
+        machine.disk.drives[drive].writeProtected = true
         if boot { restart() }
         refreshStatus(at: mediaTime())
     }
 
+    /// Takes the disk out of drive `drive`, what was written put in its file first.
     public func eject(drive: Int) {
+        closeDiskFile(drive)
         machine.disk.eject(drive: drive)
         refreshStatus(at: mediaTime())
     }
 
     public func hasDisk(_ drive: Int) -> Bool { drives[drive].name != nil }
 
+    /// Drive `drive`'s write-protect switch.  Every disk goes in protected;
+    /// switched off, the code can write to it (into its file, if it came
+    /// from one).  Stays on for a disk that is `locked`.
+    public func setWriteProtected(_ on: Bool, drive: Int) {
+        let d = machine.disk.drives[drive]
+        guard let image = d.image, on || !(image.isWriteProtected || diskFiles[drive]?.writable == false) else { return }
+        d.writeProtected = on
+        if on { flushDisk(drive) }
+        refreshStatus(at: mediaTime())
+    }
+
     /// Drive `drive`'s disk as a file in its own format, with what was
-    /// written to it (from now on it counts as saved); nil: no disk.
+    /// written to it; nil: no disk.  A disk without a file counts as saved
+    /// from now on; one with a file still has it written there.
     public func diskFileData(drive: Int) -> [UInt8]? {
         guard var image = machine.disk.drives[drive].image else { return nil }
         let data = image.fileData()
-        machine.disk.drives[drive].image = image    // written tracks saved
-        refreshStatus(at: mediaTime())
+        if diskFiles[drive] == nil {
+            machine.disk.drives[drive].image = image    // written tracks saved
+            refreshStatus(at: mediaTime())
+        }
         return data
+    }
+
+    /// Puts what was written to the disks into their files (`insert(_ url:)`).
+    /// Called a few times a second as it runs, for drives that have stopped,
+    /// and at an eject, a switch of the protection and `savedState`; an app
+    /// calls it as it quits.
+    public func flushDisks() {
+        for i in 0 ..< 2 { flushDisk(i) }
+    }
+
+    /// The disk in `drive` in its file, if it was written to.  If the file
+    /// can't be written, the disk keeps what was written (still `modified`)
+    /// and is no longer linked to it.
+    private func flushDisk(_ drive: Int) {
+        guard let file = diskFiles[drive], var image = machine.disk.drives[drive].image, image.isModified
+        else { return }
+        do {
+            try Data(image.fileData()).write(to: file.url)
+            machine.disk.drives[drive].image = image    // written tracks saved
+        } catch {
+            releaseDiskFile(drive)
+            message = "Couldn't write to \(image.name): \(error.localizedDescription)"
+        }
+    }
+
+    /// Drive `drive`'s file written and let go: its disk goes, or another one comes.
+    private func closeDiskFile(_ drive: Int) {
+        flushDisk(drive)
+        releaseDiskFile(drive)
+    }
+
+    private func releaseDiskFile(_ drive: Int) {
+        if let file = diskFiles[drive], file.scoped { file.url.stopAccessingSecurityScopedResource() }
+        diskFiles[drive] = nil
+    }
+
+    // MARK: the hard disk
+
+    /// Attaches the image at `url` to the hard disk controller's drive
+    /// (`HardDiskImage`: `.hdv`, `.po`, `.2mg`), the one there detached
+    /// first; `boot`: and power cycles to boot it (with the controller in).
+    /// What the code writes goes into the file as it goes (`flushHardDisk`)
+    /// – unless it can't be written: then it is write-protected.
+    public func attachHardDisk(_ url: URL, boot: Bool = false) {
+        detachHardDisk()
+        let scoped = url.startAccessingSecurityScopedResource()
+        do {
+            var image = try HardDiskImage(name: url.lastPathComponent, data: [UInt8](Data(contentsOf: url)))
+            if !FileManager.default.isWritableFile(atPath: url.path) { image.writeProtected = true }
+            hardDiskFile = (url, scoped)
+            attachHardDisk(image, boot: boot)
+        } catch {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            message = error.localizedDescription
+        }
+    }
+
+    /// Attaches `image` to the hard disk controller's drive, without a file
+    /// (what is written stays in `machine.hardDisk.image`) unless `url`'s
+    /// call made it; `boot`: and power cycles to boot it.
+    public func attachHardDisk(_ image: HardDiskImage, boot: Bool = false) {
+        if machine.hardDisk.image != nil { detachHardDisk() }
+        machine.attachHardDisk(image)
+        hardDiskName = image.name
+        if boot {
+            hardDisk = true
+            restart()
+        }
+    }
+
+    /// Detaches the hard disk image, what was written put in its file first.
+    public func detachHardDisk() {
+        flushHardDisk()
+        machine.attachHardDisk(nil)
+        if let file = hardDiskFile, file.scoped { file.url.stopAccessingSecurityScopedResource() }
+        hardDiskFile = nil
+        hardDiskName = nil
+    }
+
+    /// Puts the hard disk's blocks written since the last time in its file
+    /// (`attachHardDisk(_ url:)`).  Called a few times a second as it runs,
+    /// and at a detach, a model switch and `savedState`; an app calls it as
+    /// it quits.
+    public func flushHardDisk() {
+        guard let file = hardDiskFile, let image = machine.hardDisk.image else { return }
+        let written = machine.takeHardDiskWrites()
+        guard !written.isEmpty else { return }
+        do {
+            let handle = try FileHandle(forWritingTo: file.url)
+            defer { try? handle.close() }
+            for block in written {
+                try handle.seek(toOffset: UInt64(image.dataOffset + block * HardDiskImage.blockSize))
+                try handle.write(contentsOf: image.block(block))
+            }
+        } catch {
+            message = "Couldn't write to \(image.name): \(error.localizedDescription)"
+        }
     }
 
     // MARK: binaries
@@ -440,18 +619,23 @@ public final class Apple2 {
     /// an app that saves it as it goes to the background picks up where it
     /// was when it is launched again after the system ended it.  Not the
     /// app's settings (`sound`, `volume`, `fastDisk`, `joystick`,
-    /// `capsLock`).  About 0.2 MB, and 0.4 MB more for each disk in.
+    /// `capsLock`), nor the hard disk's image (its file is up to date: the
+    /// machine restored keeps the one attached).  About 0.2 MB, and 0.4 MB more for each disk in.
     public func savedState() throws -> Data {
+        flushHardDisk()
+        flushDisks()
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         return try encoder.encode(machine.state)
     }
 
     /// Puts the machine back as `savedState()` had it, running, with the
-    /// model it had then (and the mouse card, if it was in).  Throws, the
+    /// model it had then (and the mouse card and the hard disk controller,
+    /// if they were in).  Throws, the
     /// machine as it was, for data that isn't a saved state or is one of
     /// another version of its format (`Apple2Machine.State.Problem`).
     public func restore(_ data: Data) throws {
+        flushDisks()
         let state = try PropertyListDecoder().decode(Apple2Machine.State.self, from: data)
         guard let saved = state.savedModel else { throw Apple2Machine.State.Problem.otherModel(state.model) }
         if saved == machine.model {
@@ -459,11 +643,15 @@ public final class Apple2 {
         } else {
             let restored = try ROMs.machine(saved, roms: roms)
             try restored.restore(state)
+            restored.attachHardDisk(machine.hardDisk.image)
             restored.clicks = []
             machine = restored
             model = saved           // the machine's already: no switch
         }
+        // the disks in the drives now are those of the state, not of the files
+        for i in 0 ..< 2 { releaseDiskFile(i) }
         mouse = machine.mouseEnabled
+        hardDisk = machine.hardDiskEnabled
         resume()
         refreshStatus(at: mediaTime())
     }

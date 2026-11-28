@@ -10,7 +10,7 @@ working copy) if set. The ROMs: `--roms DIR`, `$APPLE2_ROMS`, else
 |---|---|
 | `headless.sh`, `headless.swift` | the emulator core (`Sources/Apple2Kit/Emulator`) without an app, about 100× real time, driven by a script of actions (below) |
 | `mos6502.sh` | sourced by `headless.sh`: compiles the MOS6502 package into a module and sets `$MOS6502` (swiftc flags) |
-| `dsk.py` | inside a 140K image: `info` (order, DOS 3.3/ProDOS), `catalog`, `extract` a file (a binary named `NAME#06XXXX.bin` for *Load Binary*), `list` an Applesoft program, hex dump a `sector`/`block`, `convert` between DOS and ProDOS order |
+| `dsk.py` | inside a 140K floppy or a ProDOS hard disk image (`.hdv`/`.po`/`.2mg`, up to 32 MB): `info` (order, DOS 3.3/ProDOS), `catalog`, `extract` a file (a binary named `NAME#06XXXX.bin` for *Load Binary*), `list` an Applesoft program, hex dump a `sector`/`block`, `convert` between DOS and ProDOS order |
 | `dis6502.py` | 6502 disassembler: `dis6502.py FILE START END [BASE]` |
 | `hexdump.py` | hex dump with the Apple text column: `hexdump.py FILE START END [BASE]` |
 | `hires.py` | hi‑res page → PNG: `hires.py MEM.bin OUT.png [2000\|4000]`; also `row_addr`, `write_png` |
@@ -20,7 +20,10 @@ working copy) if set. The ROMs: `--roms DIR`, `$APPLE2_ROMS`, else
 ```
 ./headless.sh [--roms DIR] [--model plus|ii|e|ee] ACTION...
   --disk PATH / --disk2 PATH   insert a disk image in drive 1 / 2
+  --blank / --blank2           insert a blank (never formatted) disk in drive 1 / 2
   --eject / --eject2           take it out
+  --hdd PATH                   the hard disk controller in slot 7, with the image (.hdv, .po, .2mg;
+                               written in memory only); boots first at --power
   --power                      power cycle (the ][+ boots drive 1)
   --basic                      power cycle into BASIC, disks or not
   --reset                      the RESET key
@@ -67,6 +70,16 @@ python3 dsk.py extract disk.dsk MYPROG          # B files: MYPROG#06XXXX.bin, XX
 python3 dsk.py list disk.dsk HELLO              # Applesoft listing
 python3 dsk.py sector disk.dsk 17 0             # the VTOC
 python3 dsk.py convert disk.dsk disk.po         # same disk, ProDOS order
+```
+
+A hard disk image (`.hdv`, a `.po` that isn't 140K, a `.2mg` of ProDOS
+blocks) works the same, with `PATH/NAME` for files in folders: no need to
+copy a file to a floppy to get it out. The emulator writes the hard disk's
+blocks into its file as it runs, so the file is up to date.
+
+```sh
+python3 dsk.py catalog hd.po
+python3 dsk.py extract hd.po GAMES/MYGAME/MYGAME   # MYGAME#06XXXX.bin
 ```
 
 Disks with their own loader (most games) have no catalog: use

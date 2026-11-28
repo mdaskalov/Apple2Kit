@@ -1,8 +1,8 @@
 # The Disk II
 
-The controller card with two drives (`Sources/Apple2Kit/Emulator/DiskII.swift`), and
+The controller card with two drives (`Sources/Apple2Kit/Peripheral/DiskII.swift`), and
 the disks as they are on the surface: tracks of nibbles
-(`Sources/Apple2Kit/Emulator/DiskImage.swift`).
+(`Sources/Apple2Kit/Peripheral/DiskImage.swift`).
 
 ## The card's switches
 
@@ -195,12 +195,31 @@ Both matter to:
   disk. DOS 3.3 boots to its prompt in about 5.5 s emulated.
 * **The motor's run‑on.** $C0E8 doesn't stop the motor at once: the card's
   timer keeps it on for about a second (`spinDownCycles` = 1,000,000), and
-  DOS relies on it between calls. Writes move one nibble per shift.
+  DOS relies on it between calls.
+* **Writing a `.dsk`/`.nib`** goes round at the same 32 cycles a nibble:
+  a nibble written fills the time until the next write (`writeNibble`), so
+  a sync FF written 40 cycles after the one before fills 1¼ nibbles (every
+  4th FF is in two). DOS 3.3's `INIT` writes a track as 128 sync bytes,
+  16 sectors with gaps of 40 (38 after track 0) and a check that sector 0
+  comes first after the end: on a disk it wraps round into its first sync
+  bytes. Moving a nibble per write instead, the track came out 24 nibbles
+  short, and what was there before stayed between its end and its start –
+  on a blank disk sector 0's address field and the start of its data
+  field. RWTS took that sector 0, failed its data and slid past the real
+  one, every turn: `I/O ERROR` (on a track depending on where the head
+  was, so a second `INIT` often worked). A `.woz` keeps a nibble a
+  position with its length in bits (below).
 
 ## Writing
 
 What the controller writes goes into the nibble track (`DiskImage.write`),
-and the track is marked dirty. *Save Image As…* (`fileData`) decodes the
+and the track is marked dirty – unless the drive's write‑protect switch
+is on: `Apple2` puts every disk in protected (`setWriteProtected`), and DOS
+says `WRITE PROTECTED`. Off, `Apple2` writes a disk that came from a file
+(`insert(_ url:)`) back into it once the drive has stopped (checked a few
+times a second), and at an eject, a switch back on, `savedState` and
+`flushDisks()`; a file that can't be written keeps the switch on.
+`fileData` (for the file, or *Save Image As…* via `diskFileData`) decodes the
 dirty tracks: it finds every address field of the right track with a good
 checksum and the first data field after it (within 64 nibbles) that
 decodes, then stores the sectors back in the image's order. Sectors that
@@ -222,7 +241,13 @@ CRC is written. A `.woz` whose INFO says write protected stays so: DOS says
 DOS 3.3's `SAVE` checked: boot, save a program, save the image, boot it,
 `LOAD` and `RUN`. The VTOC bitmap, catalog, T/S list and data sector were
 all written as DOS does it (`dsk.py catalog`/`list` read them back).
-`INIT` (format) is untested: it writes whole tracks with timed sync bytes.
+DOS 3.3's `INIT HELLO` checked on an all‑zero `.dsk` from several head
+positions: all 35 tracks of 16 sectors (none left over), the VTOC with
+496 free sectors, HELLO in the catalog (`Data/headless.sh`, then
+`dsk.py catalog`). The same on a blank disk (`DiskImage.blank`, `--blank`):
+35 tracks of noise, never formatted, a `.dsk` with no sectors on it. Booted,
+the boot ROM looks for sector 0 for ever, the drive turning, as with a real
+blank disk; after `INIT` it boots and runs HELLO.
 
 The image file is never written. The app reads it once, and you choose
 where to save.

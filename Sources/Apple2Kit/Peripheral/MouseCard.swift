@@ -2,7 +2,7 @@ import Foundation
 
 /// An AppleMouse II card in slot 4, always in the machine, seen by the code
 /// while `Apple2Machine.mouseEnabled` (else the slot is empty).  Like the
-/// Disk II it is part of the machine; it could become a card of the slots.
+/// Disk II and the hard disk controller it is part of the machine.
 ///
 /// The card's own ROM and microcontroller aren't here (AppleWin runs the
 /// firmware, Apple's): its ROM page has what programs look for (the Pascal

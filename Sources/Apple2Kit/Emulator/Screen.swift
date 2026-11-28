@@ -12,7 +12,9 @@ import os
 ///   the //e shows it, and with ALTCHARSET $40-$7F inverse, $60-$7F lower case,
 ///   the enhanced //e's $40-$5F MouseText);
 ///   the //e's 80 columns: aux and main memory's characters in turn;
-/// * lo-res: 40 × 48 blocks in the 16 colours (the //e's double lo-res: 80 × 48);
+/// * lo-res: 40 × 48 blocks in the 16 colours (the //e's double lo-res: 80 × 48),
+///   in `Style.color` each colour's dots lit, its gaps dark (lines down it, as
+///   in hi-res), in `Style.filled` solid;
 /// * hi-res: 280 × 192 in one of the three `Style`s;
 /// * the //e's double hi-res: 560 dots a line from aux and main memory in
 ///   the 16 colours, a colour a dot (`Style.color`) or as an RGB card
@@ -31,11 +33,13 @@ public nonisolated enum Screen {
         /// palette bit and column, white next to another lit pixel; a gap in
         /// a colour in a dark shade of it (`gapShade`); a byte with the
         /// palette bit set half a pixel to the right.  Double hi-res: each
-        /// dot in the colour of the dots around it, its gaps dark too.
+        /// dot in the colour of the dots around it, its gaps dark too; lo-res
+        /// the same, its colours' dots lit, their gaps dark.
         case color = "Color"
         /// A colour's gaps filled in its colour, each pixel two dots where
         /// its column is, no byte shifted half a pixel.  Double hi-res: as an
-        /// RGB card shows it on an RGB monitor (`VideoMode.rgb`).
+        /// RGB card shows it on an RGB monitor (`VideoMode.rgb`).  Lo-res: solid
+        /// blocks.
         case filled = "Color Filled"
         /// As on a green monochrome monitor (with the half-pixel shift).
         case monochrome = "Mono"
@@ -51,9 +55,32 @@ public nonisolated enum Screen {
     public static let whiteRGB = RGB(r: 255, g: 255, b: 255)
     /// The monochrome screen's green.
     public static let monoRGB = RGB(r: 20, g: 245, b: 60)
-    /// Hi-res: [palette bit × 2 + column parity]: violet, green, blue, orange.
-    public static let hiresRGB = [RGB(r: 255, g: 68, b: 253), RGB(r: 20, g: 245, b: 60),
-                                  RGB(r: 20, g: 207, b: 253), RGB(r: 255, g: 106, b: 60)]
+    /// Lo-res colours 0-15 (also double hi-res's) as luma and chroma, Y I Q,
+    /// I and Q in steps of a half: black, magenta, dark blue, purple, dark
+    /// green, grey 1, medium blue, light blue, brown, orange, grey 2, pink,
+    /// light green, yellow, aquamarine, white.  Grey 1 and 2 are the same on
+    /// the Apple.
+    static let loresYIQ: [(y: Double, i: Double, q: Double)] = [
+        (0, 0, 0), (0.25, 0.5, 0.5), (0.25, -0.5, 0.5), (0.5, 0, 1),
+        (0.25, -0.5, -0.5), (0.5, 0, 0), (0.5, -1, 0), (0.75, -0.5, 0.5),
+        (0.25, 0.5, -0.5), (0.5, 1, 0), (0.5, 0, 0), (0.75, 0.5, 0.5),
+        (0.5, 0, -1), (0.75, 0.5, -0.5), (0.75, -0.5, -0.5), (1, 0, 0),
+    ]
+    /// The chroma (I, Q) at a full step as much as this of the standard
+    /// YIQ's: strong colours, about as a composite monitor shows them.
+    static let chroma = 0.52
+
+    /// Lo-res colours 0-15: `loresYIQ` in RGB (the NTSC YIQ matrix, `chroma`,
+    /// clipped).
+    public static let loresRGB: [RGB] = loresYIQ.map { c in
+        let (i, q) = (c.i * chroma, c.q * chroma)
+        func byte(_ v: Double) -> UInt8 { UInt8((min(max(v, 0), 1) * 255).rounded()) }
+        return RGB(r: byte(c.y + 0.956 * i + 0.621 * q), g: byte(c.y - 0.272 * i - 0.647 * q),
+                   b: byte(c.y - 1.106 * i + 1.703 * q))
+    }
+    /// Hi-res: [palette bit × 2 + column parity]: violet, green, blue, orange
+    /// – lo-res's purple, light green, medium blue, orange.
+    public static let hiresRGB = [3, 12, 6, 9].map { loresRGB[$0] }
     /// `Style.color`: a gap in a colour (an unlit pixel between two lit ones;
     /// in double hi-res an unlit dot) in the colour this much as bright – not quite black (it looks better than
     /// black).
@@ -71,13 +98,8 @@ public nonisolated enum Screen {
     static let green = rgba(monoRGB)
     static let hiresColours = hiresRGB.map(rgba)
     static let gapColours = hiresColours.map(shaded)
-    /// Lo-res colours 0-15.
-    static let loresColours: [UInt32] = [
-        rgba(0, 0, 0), rgba(227, 30, 96), rgba(96, 78, 189), rgba(255, 68, 253),
-        rgba(0, 163, 96), rgba(156, 156, 156), rgba(20, 207, 253), rgba(208, 195, 255),
-        rgba(96, 114, 3), rgba(255, 106, 60), rgba(156, 156, 156), rgba(255, 160, 208),
-        rgba(20, 245, 60), rgba(208, 221, 141), rgba(114, 255, 208), rgba(255, 255, 255),
-    ]
+    /// Lo-res colours 0-15 (`loresRGB`).
+    static let loresColours = loresRGB.map(rgba)
     /// Lo-res colours 0-15 at `gapShade` (double hi-res's gaps in `Style.color`).
     static let loresGapColours = loresColours.map { shaded($0) }
 
@@ -230,21 +252,62 @@ public nonisolated enum Screen {
     /// Lo-res rows: 40 blocks a row from `m`, 14 dots wide; with `aux`
     /// (double lo-res) 80, 7 dots each, aux memory's first, its colours
     /// rotated a bit to the left (the 7 dots it is ahead shift its colour's phase).
+    ///
+    /// * `Style.color`: as a composite monitor shows it (as double hi-res's
+    ///   `Style.color`): a block's colour lies on its dots as the colour's
+    ///   bits (dot d bit (d + 1) mod 4), lit dots in the colour, the unlit
+    ///   ones between them dark (`gapShade`) – lines down a colour, as in
+    ///   hi-res; colours fringe where blocks meet;
+    /// * `Style.filled`: each block its colour;
+    /// * `Style.monochrome`: the same dots (no colour on a monochrome
+    ///   screen), lit green: lines down a block, as many lit as the colour
+    ///   has bits set – grey 1 and 2 every other dot, white solid.
     private static func drawLores(_ m: UnsafePointer<UInt8>, _ aux: UnsafePointer<UInt8>?, rows: Range<Int>,
                                   page2: Bool, style: Style, palette p: Palette, _ out: UnsafeMutablePointer<UInt32>) {
         let blocks = aux == nil ? 40 : 80, dots = aux == nil ? 14 : 7
-        for row in rows {
-            let address = textAddress(row: row, page2: page2)
-            for block in 0 ..< blocks {
-                let fromAux = aux != nil && block & 1 == 0
-                let byte = aux.map { fromAux ? $0[address + block / 2] : m[address + block / 2] } ?? m[address + block]
-                for half in 0 ..< 2 {
-                    var index = Int(half == 0 ? byte & 0xF : byte >> 4)
-                    if fromAux { index = rotatedLeft(index) }
-                    let colour = style != .monochrome ? p.lores[index] : index == 0 ? p.black : p.green
-                    for y in 0 ..< 4 {
-                        let o = out + (row * 8 + half * 4 + y) * width + block * dots
-                        for x in 0 ..< dots { o[x] = colour }
+        /// Block `block`'s colour number in half `half` of the row at `address`.
+        func index(_ address: Int, _ block: Int, _ half: Int) -> Int {
+            let fromAux = aux != nil && block & 1 == 0
+            let byte = aux.map { fromAux ? $0[address + block / 2] : m[address + block / 2] } ?? m[address + block]
+            let index = Int(half == 0 ? byte & 0xF : byte >> 4)
+            return fromAux ? rotatedLeft(index) : index
+        }
+        guard style != .filled else {
+            for row in rows {
+                let address = textAddress(row: row, page2: page2)
+                for block in 0 ..< blocks {
+                    for half in 0 ..< 2 {
+                        let colour = p.lores[index(address, block, half)]
+                        for y in 0 ..< 4 {
+                            let o = out + (row * 8 + half * 4 + y) * width + block * dots
+                            for x in 0 ..< dots { o[x] = colour }
+                        }
+                    }
+                }
+            }
+            return
+        }
+        // the line's dots with 3 blank ones on either side
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: width + 6) { buffer in
+            let line = buffer.baseAddress! + 3
+            for i in -3 ..< 0 { line[i] = 0; line[width - 1 - i] = 0 }
+            p.lores.withUnsafeBufferPointer { colours in
+                p.loresGaps.withUnsafeBufferPointer { gaps in
+                    for row in rows {
+                        let address = textAddress(row: row, page2: page2)
+                        for half in 0 ..< 2 {
+                            for block in 0 ..< blocks {
+                                let n = index(address, block, half)
+                                for d in block * dots ..< (block + 1) * dots { line[d] = UInt8(n >> ((d + 1) & 3) & 1) }
+                            }
+                            let top = out + (row * 8 + half * 4) * width
+                            if style == .monochrome {
+                                for d in 0 ..< width { top[d] = line[d] != 0 ? p.green : p.black }
+                            } else {
+                                colourDots(line, colours.baseAddress!, gaps.baseAddress!, black: p.black, top)
+                            }
+                            for y in 1 ..< 4 { (top + y * width).update(from: top, count: width) }
+                        }
                     }
                 }
             }
@@ -312,21 +375,32 @@ public nonisolated enum Screen {
                                 }
                             }
                         case .color:
-                            for d in 0 ..< width {
-                                var n = 0
-                                for i in d - 1 ... d + 2 { n |= Int(dots[i]) << ((i + 1) & 3) }
-                                if dots[d] != 0 {
-                                    o[d] = colours[n]
-                                } else if dots[d - 1] | dots[d - 2] | dots[d - 3] != 0,
-                                          dots[d + 1] | dots[d + 2] | dots[d + 3] != 0 {
-                                    o[d] = gaps[n]
-                                } else {
-                                    o[d] = black
-                                }
-                            }
+                            colourDots(dots, colours.baseAddress!, gaps.baseAddress!, black: black, o)
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// A line's 560 `dots` (with 3 blank ones on either side) as a composite
+    /// monitor shows them (double hi-res's and lo-res's `Style.color`): each
+    /// dot of the lo-res colour the 4 dots around it make (one before, two
+    /// after; dot d bit (d + 1) mod 4); a lit dot in it, an unlit one with lit
+    /// dots within 3 on both sides (a gap) in a dark shade of it
+    /// (`gapShade`), any other black.
+    @inline(__always) private static func colourDots(_ dots: UnsafePointer<UInt8>, _ colours: UnsafePointer<UInt32>,
+                                                     _ gaps: UnsafePointer<UInt32>, black: UInt32,
+                                                     _ o: UnsafeMutablePointer<UInt32>) {
+        for d in 0 ..< width {
+            var n = 0
+            for i in d - 1 ... d + 2 { n |= Int(dots[i]) << ((i + 1) & 3) }
+            if dots[d] != 0 {
+                o[d] = colours[n]
+            } else if dots[d - 1] | dots[d - 2] | dots[d - 3] != 0, dots[d + 1] | dots[d + 2] | dots[d + 3] != 0 {
+                o[d] = gaps[n]
+            } else {
+                o[d] = black
             }
         }
     }

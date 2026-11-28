@@ -106,6 +106,17 @@ public nonisolated struct DiskImage {
         }
     }
 
+    /// A new 140K disk, never formatted: each of its 35 tracks is noise
+    /// (`noise`), with no sectors on it, as a `.dsk` (`.po`: ProDOS order).
+    /// It boots as a blank disk does: the boot ROM looks for sector 0 for
+    /// ever, the drive turning.  DOS 3.3's `INIT` or the ProDOS Filer formats
+    /// it; `fileData()` is then the sectors written (zeros where none were).
+    public static func blank(name: String = "Untitled.dsk") -> DiskImage {
+        var image = try! DiskImage(name: name, data: [UInt8](repeating: 0, count: sectorImageSize))
+        image.nibbles = Array(repeating: noise(count: nibblesPerTrack), count: tracks)
+        return image
+    }
+
     public var isModified: Bool { !dirtyTracks.isEmpty }
 
     /// The nibbles under the head at half track `halfTrack` (0-79): the
@@ -156,13 +167,16 @@ public nonisolated struct DiskImage {
 
     /// What the head reads where there is no track: noise, the same each
     /// time (a real drive's amplifier makes up bits from nothing).
-    static let unformatted: [UInt8] = {
+    static let unformatted = noise(count: 6400)
+
+    /// `count` nibbles of noise, the same each time.
+    static func noise(count: Int) -> [UInt8] {
         var seed: UInt32 = 1
-        return (0 ..< 6400).map { _ in
+        return (0 ..< count).map { _ in
             seed = seed &* 1_103_515_245 &+ 12345
             return UInt8(truncatingIfNeeded: seed >> 16) | 0x80
         }
-    }()
+    }
 
     /// The image in its file's format, with what was written: the nibble
     /// tracks as they are for `.nib`, written tracks as bits for `.woz`

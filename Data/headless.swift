@@ -1,4 +1,4 @@
-// Runs the emulator core (Sources/Apple2Kit/Emulator) without an app, as fast as it
+// Runs the emulator core (Sources/Apple2Kit/Emulator, Peripheral) without an app, as fast as it
 // goes, following the command line as a script.  Build and run with
 // headless.sh; Data/README.md has the actions and examples.
 import CoreGraphics
@@ -12,7 +12,10 @@ struct Headless {
     usage: headless.sh [--roms DIR] [--model plus|ii|e|ee] ACTION...
       --roms DIR                   the ROMs (default $APPLE2_ROMS, else ../roms)
       --disk PATH / --disk2 PATH   insert a disk image in drive 1 / 2
+      --blank / --blank2           insert a blank (never formatted) disk in drive 1 / 2
       --eject / --eject2           take it out
+      --hdd PATH                   the hard disk controller in slot 7, with the image (.hdv, .po, .2mg;
+                                   written in memory only); boots first at --power
       --power                      power cycle (the ][+ boots drive 1)
       --basic                      power cycle into BASIC, disks or not
       --reset                      the RESET key
@@ -86,6 +89,21 @@ struct Headless {
                 let image = disk(value())
                 print("drive 2: \(image.name) (\(image.format.rawValue))")
                 machine.disk.insert(image, drive: 1)
+            case "--blank":
+                print("drive 1: a blank disk")
+                machine.disk.insert(DiskImage.blank(), drive: 0)
+            case "--blank2":
+                print("drive 2: a blank disk")
+                machine.disk.insert(DiskImage.blank(), drive: 1)
+            case "--hdd":
+                let path = value()
+                do {
+                    let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                    let image = try HardDiskImage(name: (path as NSString).lastPathComponent, data: [UInt8](data))
+                    print("hard disk: \(image.name) (\(image.blockCount) blocks)")
+                    machine.hardDiskEnabled = true
+                    machine.attachHardDisk(image)
+                } catch { fail("\(path): \(error.localizedDescription)") }
             case "--eject": machine.disk.eject(drive: 0)
             case "--eject2": machine.disk.eject(drive: 1)
             case "--power": machine.powerOn()

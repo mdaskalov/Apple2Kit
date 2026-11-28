@@ -1,8 +1,8 @@
 /// The Disk II controller card with two drives, at the nibble level: the
 /// card's 16 switches ($C0n0-$C0nF, n = slot + 8) move the head, switch the
 /// motor, pick a drive and read or write the disk's nibbles through the data
-/// latch.  The boot ROM (P5, 256 bytes at $Cn00) is the machine's to map
-/// (`Apple2Machine`).
+/// latch.  In slot 6, always in the machine.  The boot ROM (P5, 256 bytes
+/// at $Cn00) is the machine's to map (`Apple2Machine`).
 ///
 /// Timing (Docs/DiskII.md).  A `.woz` is read bit by bit as the disk
 /// turns with the CPU's clock (a bit every 4 cycles, or the image's bit
@@ -16,6 +16,8 @@
 /// clear).  After $C0n8 the motor runs on for a second, as the card's timer
 /// keeps it.
 public nonisolated final class DiskII {
+    public static let slot = 6
+
     public final class Drive {
         public internal(set) var image: DiskImage?
         /// The head, in half tracks (0-79).
@@ -57,6 +59,10 @@ public nonisolated final class DiskII {
     private var latchRead = false
     /// The last access to the latch wrote a nibble.
     private var writing = false
+    /// Writing a `.dsk`/`.nib` (`writeNibble`): the nibble last written, and
+    /// the cycles past its 32 that it has taken so far.
+    private var lastWritten: UInt8 = 0
+    private var writeSpill: UInt64 = 0
     // A `.woz` (`readWOZ`): the sequencer's shift register; how many more
     // bits the latch holds its nibble; the last 4 bits under the head; the
     // time the next bit is under it, in eighths of a cycle.
@@ -95,6 +101,7 @@ public nonisolated final class DiskII {
         (c.selected, c.motor, c.motorStops, c.now) = (selected, motor, motorStops, now)
         (c.q6, c.q7, c.latch, c.latchCycle, c.latchRead, c.writing) = (q6, q7, latch, latchCycle, latchRead, writing)
         (c.latchEighths, c.shift, c.hold, c.window, c.bitTime, c.random) = (latchEighths, shift, hold, window, bitTime, random)
+        (c.lastWritten, c.writeSpill) = (lastWritten, writeSpill)
         return c
     }
 
@@ -110,6 +117,8 @@ public nonisolated final class DiskII {
         var selected: Int, motor: Bool, motorStops: UInt64?, now: UInt64
         var q6: Bool, q7: Bool, latch: UInt8, latchCycle: UInt64, latchEighths: UInt64, latchRead: Bool, writing: Bool
         var shift: UInt8, hold: Int, window: UInt8, bitTime: UInt64, random: UInt64
+        /// Optional: states saved before they were kept.
+        var lastWritten: UInt8?, writeSpill: UInt64?
 
         /// The drives are two, the heads on the disk.
         var isValid: Bool {
@@ -125,7 +134,8 @@ public nonisolated final class DiskII {
               },
               selected: selected, motor: motor, motorStops: motorStops, now: now,
               q6: q6, q7: q7, latch: latch, latchCycle: latchCycle, latchEighths: latchEighths, latchRead: latchRead,
-              writing: writing, shift: shift, hold: hold, window: window, bitTime: bitTime, random: random)
+              writing: writing, shift: shift, hold: hold, window: window, bitTime: bitTime, random: random,
+              lastWritten: lastWritten, writeSpill: writeSpill)
     }
 
     /// Puts the controller, the drives and their disks in `state` (`isValid`).
@@ -137,6 +147,7 @@ public nonisolated final class DiskII {
         (selected, motor, motorStops, now) = (state.selected, state.motor, state.motorStops, state.now)
         (q6, q7, latch, latchCycle, latchRead, writing) = (state.q6, state.q7, state.latch, state.latchCycle, state.latchRead, state.writing)
         (latchEighths, shift, hold, window, bitTime, random) = (state.latchEighths, state.shift, state.hold, state.window, state.bitTime, state.random)
+        (lastWritten, writeSpill) = (state.lastWritten ?? 0, state.writeSpill ?? 0)
     }
 
     /// The controller as after a power cycle (the drives keep their disks).
@@ -304,7 +315,28 @@ public nonisolated final class DiskII {
         guard motorOn, d.image != nil else { return latch }
         if !writing && d.offset > 0 { (d.position, d.offset) = (d.position + 1, 0) }
         // no local copy of the image: the write would copy the track
-        d.position %= d.image!.track(atHalfTrack: d.halfTrack).count
+        let count = d.image!.track(atHalfTrack: d.halfTrack).count
+        d.position %= count
+        if writing && d.image!.format != .woz {
+            // A .dsk/.nib has a nibble every 32 cycles, as it is read: the
+            // nibble before took as many as the time since it, a self-sync
+            // FF of 40 cycles 1¼ (every 4th fills 2).  So a track DOS
+            // formats is as long as on a disk, its end over its first
+            // self-sync bytes, and nothing of the track before is left
+            // between them (an old address field there, DOS 3.3's INIT
+            // reads it and fails).
+            writeSpill += now &- latchCycle
+            var extra = 0
+            while writeSpill >= 2 * DiskII.cyclesPerNibble, extra < count {
+                if !d.writeProtected { d.image!.write(lastWritten, halfTrack: d.halfTrack, position: d.position) }
+                d.position = (d.position + 1) % count
+                writeSpill -= DiskII.cyclesPerNibble
+                extra += 1
+            }
+            writeSpill = writeSpill >= DiskII.cyclesPerNibble ? writeSpill - DiskII.cyclesPerNibble : 0
+        } else {
+            writeSpill = 0
+        }
         if !d.writeProtected {
             // the nibble before was as long as the time since it: 32 cycles,
             // 8 bits; 40 a self-sync FF of 10 (a .woz keeps it)
@@ -314,6 +346,7 @@ public nonisolated final class DiskII {
             d.image!.write(latch, halfTrack: d.halfTrack, position: d.position)
         }
         writing = true
+        lastWritten = latch
         d.position += 1
         (latchCycle, latchEighths) = (now, 0)
         latchRead = false

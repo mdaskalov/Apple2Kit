@@ -34,6 +34,17 @@ import Testing
         }
     }
 
+    /// The lo-res colours from their YIQ (Docs/Hardware.md's table), hi-res's four among them.
+    @Test func loresFromYIQ() {
+        let table: [(UInt8, UInt8, UInt8)] = [
+            (0, 0, 0), (168, 3, 103), (42, 39, 250), (210, 42, 255), (0, 125, 24), (128, 128, 128),
+            (1, 164, 255), (169, 166, 255), (86, 89, 0), (254, 91, 0), (128, 128, 128), (255, 130, 231),
+            (45, 213, 0), (213, 216, 5), (87, 252, 152), (255, 255, 255),
+        ]
+        #expect(Screen.loresRGB == table.map { Screen.RGB(r: $0.0, g: $0.1, b: $0.2) })
+        #expect(Screen.hiresRGB == [3, 12, 6, 9].map { Screen.loresRGB[$0] })
+    }
+
     /// An image is made in the palette's space.
     @Test func imagesSayTheirSpace() throws {
         let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))

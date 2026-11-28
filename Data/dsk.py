@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Look inside 140K Apple II disk images (.dsk/.do/.po): DOS 3.3 and ProDOS.
+"""Look inside Apple II disk images: 140K floppies (.dsk/.do/.po, DOS 3.3 and
+ProDOS) and ProDOS hard disk images (.hdv/.po/.2mg, up to 32 MB).
 
 Usage:
   dsk.py info IMAGE...            sector order, operating system, volume
@@ -9,13 +10,18 @@ Usage:
                                   default OUT: NAME.bin, a binary NAME#06XXXX.bin (its
                                   load address, which the emulator's Load Binary takes)
   dsk.py list IMAGE NAME          an Applesoft program as text
-  dsk.py sector IMAGE T S         hex dump of track T, sector S (DOS logical numbering)
+  dsk.py sector IMAGE T S         hex dump of track T, sector S (DOS logical numbering; floppies)
   dsk.py block IMAGE N            hex dump of ProDOS block N
-  dsk.py convert IMAGE OUT        the same disk in the other sector order (.po <-> .dsk/.do)
+  dsk.py convert IMAGE OUT        the same disk in the other sector order (.po <-> .dsk/.do; floppies)
 
 The order of a .dsk is detected as the emulator does (`SectorOrder.detect`,
 Docs/DiskII.md): a DOS 3.3 VTOC at T17 S0 means DOS order, else a ProDOS
 volume directory at block 2 in ProDOS (and not DOS) order means ProDOS order.
+
+Any other size (or a .hdv) is a hard disk image as the emulator's hard disk
+card takes it (`HardDiskImage`, Docs/HardDisk.md): 512-byte blocks in order,
+block 0 first. A .2mg is read past its header: ProDOS-ordered blocks, or a
+140K DOS-ordered floppy.
 """
 import sys
 from pathlib import Path
@@ -24,6 +30,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hexdump import dump  # noqa: E402
 
 SIZE = 35 * 16 * 256
+BLOCK = 512
+MAX_BLOCKS = 0xFFFF
 # physical sector -> sector in the file, for each order
 DOS_ORDER = [0x0, 0x7, 0xE, 0x6, 0xD, 0x5, 0xC, 0x4, 0xB, 0x3, 0xA, 0x2, 0x9, 0x1, 0x8, 0xF]
 PRODOS_ORDER = [0x0, 0x8, 0x1, 0x9, 0x2, 0xA, 0x3, 0xB, 0x4, 0xC, 0x5, 0xD, 0x6, 0xE, 0x7, 0xF]
@@ -53,10 +61,21 @@ class Image:
     def __init__(self, path):
         self.path = Path(path)
         self.data = self.path.read_bytes()
-        if len(self.data) != SIZE:
-            sys.exit(f"{path}: {len(self.data)} bytes, not a 140K image")
         ext = self.path.suffix.lower()
-        if ext == ".po":
+        two_img = self.two_img()     # a .2mg's sector order, its data in self.data
+        # a hard disk image: blocks in order, any size
+        self.blocks = ext == ".hdv" or two_img == "prodos" or (two_img is None and len(self.data) != SIZE)
+        if self.blocks:
+            n = len(self.data) // BLOCK
+            if not 1 <= n <= MAX_BLOCKS:
+                sys.exit(f"{path}: {len(self.data)} bytes, not a 140K floppy or a hard disk image of 1-{MAX_BLOCKS} blocks")
+            self.data = self.data[:n * BLOCK]
+            self.order = "prodos"
+        elif len(self.data) != SIZE:
+            sys.exit(f"{path}: {len(self.data)} bytes, not a 140K image")
+        elif two_img:
+            self.order = two_img
+        elif ext == ".po":
             self.order = "prodos"
         elif ext == ".do" or self.has_vtoc():
             self.order = "dos"
@@ -64,6 +83,22 @@ class Image:
             self.order = "prodos"
         else:
             self.order = "dos"
+
+    def two_img(self):
+        """A .2mg's order ("dos", "prodos"), self.data cut to its data; None: no .2mg."""
+        d = self.data
+        if len(d) < 64 or d[:4] != b"2IMG":
+            return None
+        word = lambda i: int.from_bytes(d[i:i + 4], "little")  # noqa: E731
+        fmt, offset, length = word(12), word(24), word(28)
+        if fmt not in (0, 1) or offset < 64 or offset + length > len(d):
+            sys.exit(f"{self.path}: a .2mg of format {fmt} (0 DOS, 1 ProDOS, 2 nibbles) or a bad header")
+        self.data = d[offset:offset + length]
+        return "dos" if fmt == 0 else "prodos"
+
+    def floppy_only(self, what):
+        if self.blocks:
+            sys.exit(f"{self.path.name}: a hard disk image has no {what}")
 
     # sectors and blocks
 
@@ -77,10 +112,16 @@ class Image:
         return self.physical(track, DOS_TO_PHYSICAL[s])
 
     def block(self, n, order=None):
+        if self.blocks:
+            if n * BLOCK >= len(self.data):
+                sys.exit(f"{self.path.name}: block {n} past the end ({len(self.data) // BLOCK} blocks)")
+            return self.data[n * BLOCK:(n + 1) * BLOCK]
         t, k = divmod(n, 8)
         return b"".join(self.physical(t, PRODOS_TO_PHYSICAL[s], order) for s in (2 * k, 2 * k + 1))
 
     def has_vtoc(self):
+        if self.blocks:
+            return False
         v = self.data[17 * 4096:17 * 4096 + 256]   # T17 S0 is file sector 0 in either order
         return 1 <= v[1] <= 34 and v[2] < 16 and v[0x34] == 35 and v[0x35] == 16 and v[0x36] == 0 and v[0x37] == 1
 
@@ -93,7 +134,11 @@ class Image:
             return "DOS 3.3"
         if self.is_volume_dir(PRODOS_ORDER if self.order == "prodos" else DOS_ORDER):
             return "ProDOS"
-        return "unknown (own loader?)"
+        return "unknown (unformatted?)" if self.blocks else "unknown (own loader?)"
+
+    def layout(self):
+        """What the image is: "prodos order", "hard disk, 65535 blocks"."""
+        return f"hard disk, {len(self.data) // BLOCK} blocks" if self.blocks else f"{self.order} order"
 
     # DOS 3.3
 
@@ -134,9 +179,11 @@ class Image:
 
     # ProDOS
 
-    def prodos_files(self, key=2, path=""):
+    def prodos_files(self, key=2, path="", seen=None):
+        seen = set() if seen is None else seen
         b, first = key, True
-        while b:
+        while b and b not in seen:      # a damaged directory's chain may loop
+            seen.add(b)
             blk = self.block(b)
             for i in range(13):
                 e = blk[4 + i * 0x27:4 + (i + 1) * 0x27]
@@ -149,7 +196,7 @@ class Image:
                      "eof": e[0x15] | e[0x16] << 8 | e[0x17] << 16, "aux": e[0x1F] | e[0x20] << 8}
                 yield f
                 if st == 0xD:
-                    yield from self.prodos_files(f["key"], name + "/")
+                    yield from self.prodos_files(f["key"], name + "/", seen)
             first = False
             b = blk[2] | blk[3] << 8
 
@@ -165,8 +212,10 @@ class Image:
             blocks = index(key)
         elif st == 3:
             blocks = [b for ib in index(key) if ib for b in index(ib)]
+        elif st == 0xD:
+            sys.exit(f"{f['name']}: a directory (catalog lists what's in it)")
         else:
-            sys.exit(f"{f['name']}: storage type {st} not supported")
+            sys.exit(f"{f['name']}: storage type {st} not supported (5: a file with a resource fork)")
         data = b"".join(self.block(b) if b else bytes(512) for b in blocks)
         return data[:f["eof"]], f["aux"] if f["type"] == "BIN" else None
 
@@ -208,12 +257,12 @@ def main(args):
     if cmd == "info":
         for p in args[1:]:
             d = Image(p)
-            print(f"{d.path.name}: {d.order} order, {d.system()}")
+            print(f"{d.path.name}: {d.layout()}, {d.system()}")
         return
     d = Image(args[1])
     if cmd == "catalog":
         system = d.system()
-        print(f"{d.path.name}: {system}, {d.order} order")
+        print(f"{d.path.name}: {system}, {d.layout()}")
         for f in d.files():
             if "ts" in f:
                 print(f"{'*' if f['locked'] else ' '}{f['type']} {f['sectors']:03} {f['name']}")
@@ -232,10 +281,12 @@ def main(args):
         f, (data, _) = d.read(args[2])
         print(applesoft(data))
     elif cmd == "sector":
+        d.floppy_only("tracks and sectors")
         dump(d.sector(int(args[2], 0), int(args[3], 0)), 0, 256)
     elif cmd == "block":
         dump(d.block(int(args[2], 0)), 0, 512)
     elif cmd == "convert":
+        d.floppy_only("sector order to convert")
         to = PRODOS_ORDER if d.order == "dos" else DOS_ORDER
         out = bytearray(SIZE)
         for t in range(35):

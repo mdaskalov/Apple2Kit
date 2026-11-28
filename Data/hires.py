@@ -22,9 +22,9 @@ def write_png(path, width, height, rgb_rows):
     open(path, "wb").write(png)
 
 
-# NTSC-ish artifact colours: black, purple, green, white, blue, orange
+# NTSC artifact colours: black, purple, green, white, blue, orange (Screen.hiresRGB)
 BLACK, WHITE = (0, 0, 0), (255, 255, 255)
-PURPLE, GREEN, BLUE, ORANGE = (255, 68, 253), (20, 245, 60), (20, 207, 253), (255, 106, 60)
+PURPLE, GREEN, BLUE, ORANGE = (210, 42, 255), (45, 213, 0), (1, 164, 255), (254, 91, 0)
 
 
 def render(mem, base=0x2000, color=True, scale=2):

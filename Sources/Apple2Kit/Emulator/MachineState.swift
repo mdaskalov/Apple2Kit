@@ -5,7 +5,8 @@ extension Apple2Machine {
     /// `restore`; `Apple2.savedState()` has it as data): what `copy` copies
     /// but the host's – memory, the switches, the CPU's registers and
     /// cycles, the devices, the drives and their disks with what was written
-    /// to them.  Not the cards, the hooks, `ioHook`, `onTrap`, `host`, the
+    /// to them.  Not the hard disk's image (its file is written as it
+    /// goes), the cards, the hooks, `ioHook`, `onTrap`, `host`, the
     /// CPU's traps and watches; keys held are let go (their key-up would
     /// never come).
     public nonisolated struct State: Codable {
@@ -28,6 +29,8 @@ extension Apple2Machine {
         var mappedBank2: Bool?
         var iie: IIeSwitches
         var video: VideoMode
+        /// Nil in a state saved before they were kept.
+        var annunciators: UInt8?
         var diskROMHidden: Bool
         var disk: DiskII.State
         var keyboard: Keyboard
@@ -36,6 +39,8 @@ extension Apple2Machine {
         var gamePort: GamePort
         var mouseEnabled: Bool
         var mouse: MouseCard
+        /// Nil in a state saved before the card was there.
+        var hardDiskEnabled: Bool?
         var verticalBlanks: UInt64
         var speakerClicks: Int
 

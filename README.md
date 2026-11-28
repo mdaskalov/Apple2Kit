@@ -68,12 +68,19 @@ switches, drives, cards – with no clock, sound or UI, also used headless.
 * `Apple2(model: .apple2Plus / .apple2 / .apple2e / .apple2eEnhanced, roms: .bundle / .directory(url) / .none)`:
   the machine as the app runs it. `restart()`
   (power cycle: boots drive 1), `startBASIC()`, `reset()` (Ctrl‑RESET),
-  `togglePause()`, `step()`; `insert` / `eject` / `diskFileData` for disks;
+  `togglePause()`, `step()`; `insert` / `eject` for disks (write‑protected, `setWriteProtected(_:drive:)`;
+  unprotected, written into their files: `flushDisks()`), `diskFileData` for a copy;
+  `mouse` and `hardDisk` put the mouse card (slot 4) and the hard disk
+  controller (slot 7) in, `attachHardDisk(url, boot:)` / `detachHardDisk()`
+  its `.hdv`/`.po`/`.2mg` image, written in place ([Docs/HardDisk.md](Docs/HardDisk.md));
   `load(url or bytes, at:, run:)` for binaries; `print(_:atX:y:uppercased:cls:)`
   (row 0‑23, centred without `atX`, cut off at the row's ends; capitals on
   the ][ and ][+) and `cls()` on text page 1; `type(_:)`, `screenText`,
   `memoryDump`; `sound`, `volume`, `fastDisk`, `model`; status for a UI: `drives`,
-  `registers`, `videoMode`, `speed`, `paused`, `message`; `savedState()` /
+  `registers` (`cpuRegisters` as numbers), `switches` (the soft switches,
+  annunciators, //e memory, language card), `videoMode`, `speed`, `paused`,
+  `message`; `throwSwitch(address)` throws a soft switch as a program does
+  (BIT $C055; the //e's $C000‑$C00F written); `savedState()` /
   `restore(_:)` (the machine as data – memory, CPU, switches, the disks with
   what was written to them – to pick up where it was in a later launch);
   `machine` (the hardware, an `Apple2Machine`) for the rest.
@@ -82,8 +89,13 @@ switches, drives, cards – with no clock, sound or UI, also used headless.
   `scale`: points per Apple dot (1, 2, 3…), or nil for any size at the
   screen's aspect ratio. `Apple2View(model, roms:, style:, scale:) { setup }`:
   with a machine of its own, made and set up once.
+* `MachineInfoView(apple)`: the registers (the flags as NV‑BDIZC) and the
+  soft switches, live, as segmented controls that throw a switch when
+  picked (display $C05x, annunciators, the //e's $C00x, the language card's
+  $C08x), and a button for the speaker ($C030). For a window or a popover;
+  not on watchOS.
 * Without the UI, for a host that runs its own loop (the emulator core,
-  `Sources/Apple2Kit/Emulator`): `Apple2Machine` (from
+  `Sources/Apple2Kit/Emulator` and the cards in `Peripheral`): `Apple2Machine` (from
   `ROMs.machine(model, roms:)`; `run(cycles:)`, `print`/`cls`, `clicks` /
   `takeClicks()` for the speaker, `hiresScreen()`), `HiresScreen` (a page's
   8K as lines, `dots(of:into:)`), `Screen.image` / `Screen.thumbnail` (a

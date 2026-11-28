@@ -131,10 +131,12 @@ public nonisolated extension Apple2Machine {
     func isHooked(_ address: UInt16) -> Bool { hooks.active[address] != nil }
 
     /// The trap at `address` is set while a hook switched on is there, or
-    /// the mouse card's firmware; the call trap while a native is.
+    /// the mouse card's or the hard disk's firmware; the call trap while a
+    /// native is.
     internal func refreshTrap(_ address: UInt16) {
         cpu.traps[Int(address)] = hooks.active[address] != nil
             || mouseEnabled && MouseCard.Call.allCases.contains { $0.entry == address }
+            || hardDiskEnabled && (address == HardDiskCard.Entry.boot || address == HardDiskCard.Entry.driver)
         cpu.callTraps[Int(address)] = hooks.natives[address] != nil
         cpu.jumpTraps[Int(address)] = hooks.natives[address]?.nativeOnJump ?? false
     }
