@@ -14,8 +14,15 @@ struct Headless {
       --disk PATH / --disk2 PATH   insert a disk image in drive 1 / 2
       --blank / --blank2           insert a blank (never formatted) disk in drive 1 / 2
       --eject / --eject2           take it out
-      --hdd PATH                   the hard disk controller in slot 7, with the image (.hdv, .po, .2mg;
-                                   written in memory only); boots first at --power
+      --hdd PATH / --hdd2 PATH     the hard disk controller in slot 7, the image (.hdv, .po, .2mg;
+                                   written in memory only) in its drive 1 / 2; drive 1 boots first at --power
+      --blank-hdd2 BLOCKS          the controller, a blank (never formatted) image of BLOCKS in its drive 2
+      --no-language-card           the ][ / ][+ without its language card (48K)
+      --no-disk-card               no Disk II card in slot 6
+      --thunderclock               a ThunderClock Plus in slot 5 (needs ThunderClockPlus.rom)
+      --nsc                        a No-Slot Clock under the ROM (needs a driver: NS.CLOCK.SYSTEM)
+      --date 'YYYY-MM-DD HH:MM:SS' the clocks' time, from now on (else the host's)
+      --prodos-date                print ProDOS's date and time ($BF90-$BF93)
       --power                      power cycle (the ][+ boots drive 1)
       --basic                      power cycle into BASIC, disks or not
       --reset                      the RESET key
@@ -95,15 +102,40 @@ struct Headless {
             case "--blank2":
                 print("drive 2: a blank disk")
                 machine.disk.insert(DiskImage.blank(), drive: 1)
-            case "--hdd":
-                let path = value()
+            case "--hdd", "--hdd2":
+                let path = value(), drive = action == "--hdd" ? 0 : 1
                 do {
                     let data = try Data(contentsOf: URL(fileURLWithPath: path))
                     let image = try HardDiskImage(name: (path as NSString).lastPathComponent, data: [UInt8](data))
-                    print("hard disk: \(image.name) (\(image.blockCount) blocks)")
+                    print("hard disk \(drive + 1): \(image.name) (\(image.blockCount) blocks)")
                     machine.hardDiskEnabled = true
-                    machine.attachHardDisk(image)
+                    machine.attachHardDisk(image, drive: drive)
                 } catch { fail("\(path): \(error.localizedDescription)") }
+            case "--blank-hdd2":
+                guard let blocks = Int(value()), (1 ... HardDiskImage.maxBlocks).contains(blocks) else {
+                    fail("--blank-hdd2 1-\(HardDiskImage.maxBlocks)")
+                }
+                print("hard disk 2: a blank image of \(blocks) blocks")
+                machine.hardDiskEnabled = true
+                machine.attachHardDisk(HardDiskImage.blank(blocks: blocks), drive: 1)
+            case "--no-language-card": machine.languageCardEnabled = false
+            case "--no-disk-card": machine.diskIIEnabled = false
+            case "--thunderclock":
+                guard machine.thunderClock.rom != nil else { fail("--thunderclock: no ThunderClockPlus.rom in the ROMs") }
+                machine.thunderClockEnabled = true
+            case "--nsc": machine.noSlotClockEnabled = true
+            case "--date":
+                let f = DateFormatter()
+                f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+                f.locale = Locale(identifier: "en_US_POSIX")
+                guard let date = f.date(from: value()) else { fail("--date 'YYYY-MM-DD HH:MM:SS'") }
+                let offset = date.timeIntervalSinceNow
+                machine.clockTime = { Date().addingTimeInterval(offset) }
+            case "--prodos-date":
+                let m = machine.cpu.mem, date = Int(m[0xBF90]) | Int(m[0xBF91]) << 8
+                let year = date >> 9, month = date >> 5 & 0xF, day = date & 0x1F
+                print(String(format: "ProDOS date: %02d-%02d-%02d %02d:%02d (year %d: %d)", year, month, day,
+                             m[0xBF93], m[0xBF92], year, year < 40 ? 2000 + year : 1900 + year))
             case "--eject": machine.disk.eject(drive: 0)
             case "--eject2": machine.disk.eject(drive: 1)
             case "--power": machine.powerOn()

@@ -22,8 +22,15 @@ working copy) if set. The ROMs: `--roms DIR`, `$APPLE2_ROMS`, else
   --disk PATH / --disk2 PATH   insert a disk image in drive 1 / 2
   --blank / --blank2           insert a blank (never formatted) disk in drive 1 / 2
   --eject / --eject2           take it out
-  --hdd PATH                   the hard disk controller in slot 7, with the image (.hdv, .po, .2mg;
-                               written in memory only); boots first at --power
+  --hdd PATH / --hdd2 PATH     the hard disk controller in slot 7, the image (.hdv, .po, .2mg;
+                               written in memory only) in its drive 1 / 2; drive 1 boots first at --power
+  --blank-hdd2 BLOCKS          the controller, a blank (never formatted) image of BLOCKS in its drive 2
+  --no-language-card           the ][ / ][+ without its language card (48K)
+  --no-disk-card               no Disk II card in slot 6
+  --thunderclock               a ThunderClock Plus in slot 5 (needs ThunderClockPlus.rom)
+  --nsc                        a No-Slot Clock under the ROM (needs a driver: NS.CLOCK.SYSTEM, Docs/Hardware.md "Clocks")
+  --date 'YYYY-MM-DD HH:MM:SS' the clocks' time, from now on (else the host's)
+  --prodos-date                print ProDOS's date and time ($BF90-$BF93)
   --power                      power cycle (the ][+ boots drive 1)
   --basic                      power cycle into BASIC, disks or not
   --reset                      the RESET key
@@ -53,6 +60,8 @@ speed are printed at the end. Examples:
 ./headless.sh --run 1 --wav /tmp/beep.wav --type 'PRINT CHR$(7)\n' --wav /tmp/bell.wav   # the speaker
 ./headless.sh --disk game.dsk --power --run 20 --dump /tmp/mem.bin && \
     python3 dis6502.py /tmp/mem.bin 0800 0900                    # look at its code
+# the date ProDOS reads from the ThunderClock as it boots
+./headless.sh --disk ProDOS_2_4_1.dsk --thunderclock --date '2026-11-29 18:05:30' --power --run 8 --prodos-date
 # writing: save a program, keep the image, check it
 ./headless.sh --disk copy.dsk --power --run 5 --type 'NEW\n10 PRINT "HI"\nSAVE T\n' \
     --run 3 --save-disk /tmp/saved.dsk && python3 dsk.py list /tmp/saved.dsk T

@@ -1,8 +1,8 @@
 /// The Disk II controller card with two drives, at the nibble level: the
 /// card's 16 switches ($C0n0-$C0nF, n = slot + 8) move the head, switch the
 /// motor, pick a drive and read or write the disk's nibbles through the data
-/// latch.  In slot 6, always in the machine.  The boot ROM (P5, 256 bytes
-/// at $Cn00) is the machine's to map (`Apple2Machine`).
+/// latch.  In slot 6, always in the machine (`PeripheralCard`); its boot ROM
+/// (P5, `bootROM`) is the machine's ROM page at $Cn00.
 ///
 /// Timing (Docs/DiskII.md).  A `.woz` is read bit by bit as the disk
 /// turns with the CPU's clock (a bit every 4 cycles, or the image's bit
@@ -15,8 +15,18 @@
 /// first read of a nibble has bit 7 set, later ones see it shifting (bit 7
 /// clear).  After $C0n8 the motor runs on for a second, as the card's timer
 /// keeps it.
-public nonisolated final class DiskII {
+public nonisolated final class DiskII: PeripheralCard {
     public static let slot = 6
+
+    /// The card's boot ROM (P5, 256 bytes), its page at $Cn00; nil: none
+    /// (it doesn't boot).  Seen while a disk is in: with none the slot
+    /// looks empty, and the autostart ROM goes on to BASIC.
+    public internal(set) var bootROM: [UInt8]?
+
+    override public var name: String { "Disk II" }
+    override public var romPage: [UInt8]? { bootROM }
+    override public var romShown: Bool { hasDisk }
+    override public var isBootDevice: Bool { true }
 
     public final class Drive {
         public internal(set) var image: DiskImage?
@@ -92,8 +102,9 @@ public nonisolated final class DiskII {
 
     /// An independent controller in the same state, with copies of the
     /// drives and their disks (`Apple2Machine.copy`).
-    func copy() -> DiskII {
+    override public func copy() -> DiskII {
         let c = DiskII()
+        c.bootROM = bootROM
         for (mine, theirs) in zip(drives, c.drives) {
             (theirs.image, theirs.halfTrack, theirs.phases) = (mine.image, mine.halfTrack, mine.phases)
             (theirs.position, theirs.offset, theirs.writeProtected) = (mine.position, mine.offset, mine.writeProtected)
@@ -151,7 +162,7 @@ public nonisolated final class DiskII {
     }
 
     /// The controller as after a power cycle (the drives keep their disks).
-    func reset() {
+    override public func powerOn() {
         motor = false
         motorStops = nil
         q6 = false
@@ -165,7 +176,7 @@ public nonisolated final class DiskII {
 
     /// An access to switch `n` (0-15) of the card at CPU cycle `cycles`: a
     /// read, or a write of `value`.
-    func access(_ n: Int, write: Bool, value: UInt8, cycles: UInt64) -> UInt8 {
+    override public func access(_ n: Int, write: Bool, value: UInt8, cycles: UInt64) -> UInt8 {
         now = cycles
         switch n {
         case 0 ... 7: step(phase: n >> 1, on: n & 1 != 0)

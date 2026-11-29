@@ -1,11 +1,12 @@
 # The hard disk controller
 
-A hard disk controller card in slot 7 with one drive: a ProDOS block device
-of up to 65,535 blocks of 512 bytes (32 MB, ProDOS's largest volume)
-(`Sources/Apple2Kit/Peripheral/HardDiskCard.swift`, the image in
-`HardDiskImage.swift`). Like the mouse card it is always in the machine and
-seen by the code while `Apple2Machine.hardDiskEnabled` (else the slot is
-empty), and like the mouse card it has no 6502 firmware and no I/O switches:
+A hard disk controller card in slot 7 with two drives: ProDOS block devices
+of up to 65,535 blocks of 512 bytes each (32 MB, ProDOS's largest volume)
+(`Sources/Apple2Kit/Peripheral/HardDiskCard.swift`, the images in
+`HardDiskImage.swift`). Like the mouse card it is one of the machine's cards
+(`PeripheralCard`, Hardware.md *Cards*), in while
+`Apple2Machine.hardDiskEnabled` (else the slot is empty; its images stay
+attached), and like the mouse card it has no 6502 firmware and no I/O switches:
 its ROM page has what the slot scan and ProDOS look for, and the machine runs
 its boot and its driver in Swift where the CPU gets there (a trap of the
 CPU's, before the hooks). A read or a write of a block takes no time.
@@ -17,7 +18,7 @@ CPU's, before the hooks). A read or a write of a block takes no time.
 | $00‑$07 | `A2 20 A0 00 A2 03 86 3C` (LDX #$20, LDY #$00, LDX #$03, STX $3C) | $Cn01 $20, $Cn03 $00, $Cn05 $03, $Cn07 $3C: a disk to boot, and a ProDOS block device; the boot (`Entry.boot`, $Cn00) is a trap: these never run |
 | $0A | `60` (RTS) | the driver (`Entry.driver`): a trap, returned from like RTS |
 | $FC‑$FD | `00 00` | the blocks on the device; 0: ask STATUS |
-| $FE | `8F` | the device: bit 7 removable medium, bit 6 interrupts (no), bits 5‑4 volumes − 1 (0: one), bits 3‑0 FORMAT, write, read, STATUS |
+| $FE | `9F` | the device: bit 7 removable medium, bit 6 interrupts (no), bits 5‑4 volumes − 1 (1: two), bits 3‑0 FORMAT, write, read, STATUS |
 | $FF | `0A` | the driver's entry, $Cn00 + this |
 
 $Cn07 = $00 would mark a SmartPort (its entry three bytes after the
@@ -32,7 +33,8 @@ $3C, $03, $00, $20 (the enhanced //e checks the last three), and on a match
 `JMP ($0000)`. The scan's loop is at **$FABA** (SLOOP: next slot down,
 `DEC $01`) in all three ROMs: a card that can't boot jumps back there and
 the scan goes on (to the Disk II in slot 6, or BASIC). So with the card in
-and an image attached the hard disk boots before the floppy.
+and an image attached to drive 1 the hard disk boots before the floppy
+(drive 2 doesn't boot: as on a ProDOS card, the boot reads drive 1).
 
 At $Cn00 the card does what a ProDOS card's boot does:
 
@@ -42,7 +44,7 @@ At $Cn00 the card does what a ProDOS card's boot does:
 * `JMP $0801` with X = $70 (slot × 16). ProDOS's boot block finds the
   driver from $CnFF and reads on with it.
 
-No image, a failed read, or push button 0 held (the open‑apple key: boot the
+No image in drive 1, a failed read, or push button 0 held (the open‑apple key: boot the
 floppy instead): from the slot scan (`$00/$01` = `$00/$C7`) on to $FABA,
 else (`C700G`, `PR#7`, the ][ without autostart) to $C600, the Disk II.
 `startBASIC` keeps the card's ROM page out of $C700 until the code reads the
@@ -66,7 +68,7 @@ the blocks in X (low) and Y (high).
 | Error | When |
 |---|---|
 | $27 I/O error | a block past the end, a buffer reaching into $C000‑$CFFF (the I/O switches would be thrown), a command the card doesn't know (a SmartPort's, $80 on) |
-| $28 no device | no image, or drive 2 (D set) |
+| $28 no device | no image in the drive (D: 1 or 2) |
 | $2B write‑protected | WRITE or FORMAT to a locked `.2mg`, or a file the host can't write |
 
 The buffer is read and written as the CPU's own loads and stores would
@@ -75,8 +77,29 @@ The buffer is read and written as the CPU's own loads and stores would
 nothing but succeed: an image's blocks are all there, and a formatter then
 writes the volume's directory with WRITE.
 
-ProDOS asks STATUS for the size ($CnFC‑$CnFD 0). With one volume in
-$CnFE it doesn't look for drive 2; one that does gets "no device".
+ProDOS asks STATUS for the size ($CnFC‑$CnFD 0). With two volumes in
+$CnFE it installs both drives, slot 7 drive 1 (unit $70) and drive 2
+(unit $F0), the card's driver for each: seen in ProDOS 2.4.1's device list
+(DEVLST $BF32: $F9, $79) booted from drive 1, and `CAT /GAMES` in
+BASIC.SYSTEM listing the volume in drive 2. A drive without an image gives
+"no device" (ProDOS: `NO DEVICE CONNECTED`); one attached later is seen at
+the next call.
+
+## Two drives
+
+`images` (by drive, 0 and 1; `image` is drive 1's), `lastAccesses` (the
+cycle of each drive's last read or write; `lastAccess` the latest), the
+written blocks and the write protection are each drive's own. The unit's
+bit 7 picks the drive. Neither needs the other: drive 2 alone (with drive
+1 empty) is a volume to a ProDOS booted from the floppy.
+
+**Blank images.** `HardDiskImage.blank(blocks:)` is one never formatted:
+zeros. `HardDiskImage.blankSizes` are the sizes an app offers: 32 MB
+(65,535 blocks), 16 MB, 5 MB (a ProFile's 9,728 blocks), 800 KB (a 3.5"
+disk's 1,600). `Apple2.newHardDisk(at:blocks:drive:)` makes the file (a
+`.hdv` of that length, sparse where the disk lets it) and attaches it,
+written in place like any. A formatter does the rest: FORMAT succeeds (the
+blocks are there), then it writes the volume.
 
 ## Images
 
@@ -93,10 +116,12 @@ volume bitmap counts 65,535 at most.
 floppy: `HardDiskImage` notes the blocks written, and `Apple2` puts them in
 the file a few times a second (`flushHardDisk`: at their offset, past a
 `.2mg`'s header), at a detach, a model switch and `savedState`; an app calls
-it as it quits. A file that can't be written attaches write‑protected. The
-machine's saved state (`Apple2Machine.State`) has no image, only whether the
-card is in: the file is up to date, and a machine restored keeps the image
-attached.
+it as it quits. A file that can't be written (or a locked `.2mg`) attaches
+write‑protected for good (`HardDiskStatus.locked`); any other is
+write‑protected or not as chosen (`setHardDiskWriteProtected`). The
+machine's saved state (`Apple2Machine.State`) has no images, only whether
+the card is in: the files are up to date, and a machine restored keeps the
+images attached.
 
 ## Other designs, for reference
 
@@ -123,18 +148,22 @@ needed with the driver run in Swift.
 
 ## Use
 
-* `Apple2Machine`: `hardDiskEnabled`, `attachHardDisk(_:)` (an image or
-  nil), `hardDisk` (the card: `image`, `lastAccess` – the cycle of the last
-  read or write), `takeHardDiskWrites()`.
-* `Apple2`: `hardDisk` (the card in), `attachHardDisk(url, boot:)`,
-  `attachHardDisk(image, boot:)`, `detachHardDisk()`, `flushHardDisk()`,
-  `hardDiskName`, `hardDiskTypes` (`.hdv`, `.po`, `.2mg`). The card is kept
-  across a model switch, with its image.
-* Headless: `Data/headless.sh --hdd image.hdv --power --run 8 --png s.png`
-  (written in memory only).
+* `Apple2Machine`: `hardDiskEnabled`, `attachHardDisk(_:drive:)` (an image
+  or nil; drive 0 or 1), `hardDisk` (the card: `images`, `lastAccesses`),
+  `takeHardDiskWrites(drive:)`, `setHardDiskWriteProtected(_:drive:)`.
+* `Apple2`: `hardDisk` (the card in), `attachHardDisk(url, drive:, boot:)`,
+  `attachHardDisk(image, drive:, boot:)`, `newHardDisk(at:blocks:drive:)`,
+  `detachHardDisk(drive:)`, `setHardDiskWriteProtected(_:drive:)`,
+  `hardDiskFileData(drive:)` (for *Save Image As…*), `flushHardDisk()`,
+  `hardDisks` (`HardDiskStatus`: name, blocks, the light, protection),
+  `hardDiskTypes` (`.hdv`, `.po`, `.2mg`). The card is kept across a model
+  switch, with its images.
+* Headless: `Data/headless.sh --hdd image.hdv [--hdd2 other.po | --blank-hdd2 BLOCKS]
+  --power --run 8 --png s.png` (written in memory only).
 
 Tests: HardDiskTests.swift – the ROM page, STATUS, READ, WRITE, the
-errors, a `.2mg`, copies and states; with the ROMs, the autostart ROM
+errors, the second drive, blank images and `newHardDisk`'s file, a `.2mg`,
+copies and states; with the ROMs, the autostart ROM
 booting a boot block on the ][+, //e and enhanced //e, the scan going on to
 BASIC with no image, `startBASIC`, and the writes reaching the file. Tried
 headless: 32 MB ProDOS volumes with a game launcher boot to their menu on

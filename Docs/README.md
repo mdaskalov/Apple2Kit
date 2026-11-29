@@ -10,7 +10,7 @@ Emulator.md). The aim is simple and readable code, not perfect rendering.
 | Document | Contents |
 |---|---|
 | [../README.md](../README.md) | using the package: the model, the view, an example |
-| [Hardware.md](Hardware.md) | the machine as emulated: memory map, ROMs, soft switches, language card, keyboard, game I/O, the display's memory and character codes |
+| [Hardware.md](Hardware.md) | the machine as emulated: memory map, ROMs, soft switches, cards, language card, keyboard, game I/O, the clocks, the mouse, the display's memory and character codes |
 | [DiskII.md](DiskII.md) | the Disk II: switches, stepper, the nibble track, 6‑and‑2, sector orders, image formats, the timing model and why, writing |
 | [HardDisk.md](HardDisk.md) | the hard disk controller: its ROM page, the boot and the slot scan, ProDOS's block driver, `.hdv`/`.2mg`, writing in place |
 | [Emulator.md](Emulator.md) | the code: files, the MOS6502 package, the run loop, sound, inputs, binaries, the headless runner, how to add things (bit‑level timing) |
@@ -34,11 +34,14 @@ Emulator.md). The aim is simple and readable code, not perfect rendering.
   the CPU's clock; a `.woz` is read bit by bit through the card's
   sequencer, at its bit timing, with bit slips and weak bits (DiskII.md,
   *Timing*).
-* **Cards** (Sources/Apple2Kit/Peripheral/, each with its slot): the Disk II
-  (6, always in), a mouse card (4, `mouse`; Hardware.md, *Mouse*) and a
-  hard disk controller (7, `hardDisk`; HardDisk.md): a ProDOS block device
-  for a `.hdv`/`.po`/`.2mg` of up to 32 MB, booted before the floppy,
-  written in place.
+* **Cards** (Sources/Apple2Kit/Peripheral/, `PeripheralCard`s, each in
+  its slot, plugged in or out: Hardware.md, *Cards*): the language card (0,
+  out on the ][/][+ only), a mouse card (4; Hardware.md, *Mouse*), a
+  ThunderClock Plus (5, with its ROM: ProDOS dates files; Hardware.md,
+  *Clocks*), the Disk II (6) and a hard disk controller with two drives (7; HardDisk.md):
+  a ProDOS block device for `.hdv`/`.po`/`.2mg` images of up to 32 MB,
+  drive 1 booted before the floppy, written in place, blank ones made.
+  A No‑Slot Clock under the ROM, for a program with its own driver.
 * **Saved state:** `savedState()` / `restore(_:)`, the whole machine with
   its disks as data, for an app the system may end in the background
   (Emulator.md, *Inputs, disks and binaries*).

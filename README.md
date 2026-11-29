@@ -70,9 +70,13 @@ switches, drives, cards – with no clock, sound or UI, also used headless.
   (power cycle: boots drive 1), `startBASIC()`, `reset()` (Ctrl‑RESET),
   `togglePause()`, `step()`; `insert` / `eject` for disks (write‑protected, `setWriteProtected(_:drive:)`;
   unprotected, written into their files: `flushDisks()`), `diskFileData` for a copy;
-  `mouse` and `hardDisk` put the mouse card (slot 4) and the hard disk
-  controller (slot 7) in, `attachHardDisk(url, boot:)` / `detachHardDisk()`
-  its `.hdv`/`.po`/`.2mg` image, written in place ([Docs/HardDisk.md](Docs/HardDisk.md));
+  `cards` and `plug(_:_:)` / `pluggedCards` plug the cards in or out, each
+  in its slot (the language card, 0; the mouse card, 4; the Disk II, 6; the
+  hard disk controller, 7; also `mouse`, `hardDisk`, `diskII`,
+  `languageCard`; [Docs/Hardware.md](Docs/Hardware.md), *Cards*);
+  `attachHardDisk(url, drive:, boot:)` / `newHardDisk(at:blocks:drive:)` /
+  `detachHardDisk(drive:)` the hard disks' `.hdv`/`.po`/`.2mg` images in its
+  two drives, written in place ([Docs/HardDisk.md](Docs/HardDisk.md));
   `load(url or bytes, at:, run:)` for binaries; `print(_:atX:y:uppercased:cls:)`
   (row 0‑23, centred without `atX`, cut off at the row's ends; capitals on
   the ][ and ][+) and `cls()` on text page 1; `type(_:)`, `screenText`,
@@ -106,8 +110,8 @@ switches, drives, cards – with no clock, sound or UI, also used headless.
   (streamed clicks, or a whole sound's samples).
 * A host's machine: `Apple2Machine(model:, rom: nil, diskROM: nil)` (or
   `roms: .none`) has no ROMs (the language card's RAM always read and
-  written, $C080‑$C08F pick the bank; the text page starts blank); `load(memory:languageCard:)` fills it; `insert(_:slot:)` puts an
-  `Apple2Card` (its ROM page, its switches) in a slot; `ioHook` takes
+  written, $C080‑$C08F pick the bank; the text page starts blank); `load(memory:languageCard:)` fills it; `insert(_:slot:)` puts a
+  `PeripheralCard` subclass (its ROM page, switches, firmware, IRQ) in a slot; `ioHook` takes
   soft switches of $C000‑$C0FF over; `copy()` makes an independent machine;
   `state` / `restore(_:)` keep its state (`Apple2Machine.State`, `Codable`)
   without the host's cards and hooks.
@@ -222,8 +226,11 @@ them, as files named after the model, with the Disk II's boot ROM:
 | `apple2e.rom` | 16K (16384) | Apple //e (unenhanced): $C000‑$FFFF |
 | `apple2ee.rom` | 16K (16384) | Apple //e (enhanced): $C000‑$FFFF |
 | `disk2.rom` | 256 | the Disk II boot ROM (P5, 16 sectors) |
+| `ThunderClockPlus.rom` | 2K (2048) | the ThunderClock Plus card's firmware (optional) |
 
-Only the model's ROM and `disk2.rom` are needed. By default they are
+Only the model's ROM and `disk2.rom` are needed; with
+`ThunderClockPlus.rom` there is a ThunderClock to plug into slot 5
+(Docs/Hardware.md, *Clocks*). By default they are
 looked up in the app's bundle: put them in the app project's
 `Resources/roms` (or anywhere in its resources), Xcode copies them into
 the bundle. Elsewhere:

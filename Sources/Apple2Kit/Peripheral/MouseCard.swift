@@ -1,8 +1,8 @@
 import Foundation
 
-/// An AppleMouse II card in slot 4, always in the machine, seen by the code
-/// while `Apple2Machine.mouseEnabled` (else the slot is empty).  Like the
-/// Disk II and the hard disk controller it is part of the machine.
+/// An AppleMouse II card in slot 4 (`PeripheralCard`), in the slot while
+/// `Apple2Machine.mouseEnabled` (else the slot is empty); the machine keeps
+/// it when it's out.
 ///
 /// The card's own ROM and microcontroller aren't here (AppleWin runs the
 /// firmware, Apple's): its ROM page has what programs look for (the Pascal
@@ -20,7 +20,7 @@ import Foundation
 /// bits 1-3 interrupts on movement, on the button and at each vertical
 /// blank; the card holds the IRQ line (`irq`) until SERVEMOUSE takes the
 /// interrupt.
-public nonisolated struct MouseCard: Sendable {
+public nonisolated final class MouseCard: PeripheralCard, Codable {
     public static let slot = 4
     /// The card's ROM page, $C400.
     static let rom = 0xC000 | slot << 8
@@ -79,8 +79,52 @@ public nonisolated struct MouseCard: Sendable {
     private var moved = false
     /// The interrupts waiting for SERVEMOUSE (status bits 1-3).
     private var pending: UInt8 = 0
+    /// How many vertical blanks have begun (`serve`).
+    var verticalBlanks: UInt64 = 0
 
-    public init() {}
+    override public init() {}
+
+    override public var name: String { "Mouse Card" }
+    override public var romPage: [UInt8]? { MouseCard.romPage }
+    override public var firmwareEntries: [UInt16] { MouseCard.Call.allCases.map(\.entry) }
+    override public var isServed: Bool { true }
+
+    /// The firmware's routine at `pc`: run, and returned from like RTS,
+    /// the carry clear or set.
+    override public func runFirmware(at pc: UInt16, in machine: Apple2Machine) -> Bool {
+        guard let call = Call.allCases.first(where: { $0.entry == pc }) else { return false }
+        let cpu = machine.cpu
+        cpu.setCarry(run(call, a: cpu.a, mem: &cpu.mem))
+        cpu.returnFromSubroutine()
+        return true
+    }
+
+    /// Its vertical blank interrupt (a vertical blank begins at line 192
+    /// of each frame), and its IRQ line.
+    override public func serve(_ machine: Apple2Machine) -> Bool {
+        if interruptsAtVBL {
+            let frame = UInt64(Apple2Machine.cyclesPerFrame), start = UInt64(192 * 65)
+            let blanks = (machine.cpu.cycles + frame - start) / frame
+            if blanks != verticalBlanks {
+                verticalBlanks = blanks
+                verticalBlank()
+            }
+        }
+        return irq
+    }
+
+    /// As the card starts, the host's `reportsClickOnce` kept.
+    override public func powerOn() {
+        (x, y, clamp, mode, button) = (0, 0, (0 ... 1023, 0 ... 1023), 0, false)
+        (pressed, downAtRead, moved, pending) = (false, false, false, 0)
+    }
+
+    override public func copy() -> MouseCard {
+        let c = MouseCard()
+        (c.x, c.y, c.clamp, c.mode, c.button, c.reportsClickOnce) = (x, y, clamp, mode, button, reportsClickOnce)
+        (c.pressed, c.downAtRead, c.moved, c.pending, c.verticalBlanks) = (pressed, downAtRead, moved, pending, verticalBlanks)
+        return c
+    }
 
     /// The card holds the IRQ line.
     public var irq: Bool { pending != 0 }
@@ -88,7 +132,7 @@ public nonisolated struct MouseCard: Sendable {
     var interruptsAtVBL: Bool { mode & Bit.vblInterrupt != 0 }
 
     /// The mouse moved by (dx, dy) counts, y down (while it's on).
-    mutating func move(dx: Int, dy: Int) {
+    func move(dx: Int, dy: Int) {
         guard mode & Bit.on != 0, dx != 0 || dy != 0 else { return }
         x = min(max(x + dx, clamp.x.lowerBound), clamp.x.upperBound)
         y = min(max(y + dy, clamp.y.lowerBound), clamp.y.upperBound)
@@ -97,7 +141,7 @@ public nonisolated struct MouseCard: Sendable {
     }
 
     /// The button pressed or let go.
-    mutating func set(button down: Bool) {
+    func set(button down: Bool) {
         guard down != button else { return }
         if down { pressed = true }
         button = down
@@ -105,13 +149,13 @@ public nonisolated struct MouseCard: Sendable {
     }
 
     /// A vertical blank began.
-    mutating func verticalBlank() {
+    func verticalBlank() {
         if interruptsAtVBL { pending |= Bit.vblInterrupt }
     }
 
     /// Runs firmware routine `call` with A and the memory as the CPU has them;
     /// returns the carry: set where a call fails, else clear.
-    mutating func run(_ call: Call, a: UInt8, mem: inout [UInt8]) -> Bool {
+    func run(_ call: Call, a: UInt8, mem: inout [UInt8]) -> Bool {
         switch call {
         case .setMouse:
             guard a <= 0x0F else { return true }
@@ -149,9 +193,7 @@ public nonisolated struct MouseCard: Sendable {
             (x, y) = (clamp.x.lowerBound, clamp.y.lowerBound)
             putPosition(&mem)
         case .initMouse:
-            let once = reportsClickOnce
-            self = MouseCard()
-            reportsClickOnce = once
+            powerOn()
             mem[Hole.mode] = 0
             putPosition(&mem)
         }
@@ -169,10 +211,9 @@ public nonisolated struct MouseCard: Sendable {
         mem[Hole.yLow] = UInt8(py & 0xFF)
         mem[Hole.yHigh] = UInt8(py >> 8)
     }
-}
 
-/// For a saved state (`Apple2Machine.State`): `clamp`, a pair, as two ranges.
-extension MouseCard: Codable {
+    // MARK: a saved state (`Apple2Machine.State`): `clamp`, a pair, as two ranges
+
     private enum CodingKeys: String, CodingKey {
         case x, y, clampX, clampY, mode, button, reportsClickOnce, pressed, downAtRead, moved, pending
     }

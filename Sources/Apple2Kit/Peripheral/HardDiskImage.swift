@@ -60,6 +60,20 @@ public nonisolated struct HardDiskImage: Sendable {
         writeProtected = locked
     }
 
+    /// A hard disk never formatted: `blocks` blocks of zeros (1 to
+    /// `maxBlocks`), for a formatter – ProDOS's FORMAT call, then the volume
+    /// written.  Its file (`.hdv`) is the blocks: `blocks` from the start.
+    public static func blank(name: String = "Untitled.hdv", blocks: Int) -> HardDiskImage {
+        precondition((1 ... maxBlocks).contains(blocks), "1-\(maxBlocks) blocks")
+        return try! HardDiskImage(name: name, data: [UInt8](repeating: 0, count: blocks * blockSize))
+    }
+
+    /// The sizes a blank hard disk is made in (`blank`): 32 MB (ProDOS's
+    /// largest volume), 16 MB, 5 MB (a ProFile's), 800 KB (a 3.5" disk's).
+    public static let blankSizes: [(name: String, blocks: Int)] = [
+        ("32 MB", maxBlocks), ("16 MB", 32768), ("5 MB", 9728), ("800 KB", 1600),
+    ]
+
     public var blockCount: Int { blocks.count / Self.blockSize }
 
     /// Block `n`'s bytes.

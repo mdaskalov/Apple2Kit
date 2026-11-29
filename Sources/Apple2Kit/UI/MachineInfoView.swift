@@ -38,7 +38,13 @@ public struct MachineInfoView: View {
             if apple.model.isIIe {
                 section("//e  C00x") { iie }
             }
-            section("Language Card  C08x") { languageCard }
+            section("Language Card  C08x") {
+                if apple.model.isIIe || apple.languageCard {
+                    languageCard
+                } else {
+                    Text("Not in: 48K, the ROM at D000–FFFF").font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
         }
         .padding()
         .fixedSize()

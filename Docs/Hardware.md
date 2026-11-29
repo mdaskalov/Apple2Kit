@@ -3,9 +3,11 @@
 An Apple ][ or ][+ with 48K of RAM, a 16K language card in slot 0 and a
 Disk II controller in slot 6; or a //e (unenhanced or enhanced) with 128K:
 64K and an extended 80‑column card (*The //e*, below); a mouse card (slot
-4, *Mouse*, below) and a hard disk controller (slot 7, HardDisk.md) to put
-in. Code: `Sources/Apple2Kit/Emulator/Apple2Machine.swift`, the cards in
-`Sources/Apple2Kit/Peripheral/`.
+4, *Mouse*, below), a ThunderClock Plus (slot 5, *Clocks*, below) and a
+hard disk controller with two drives (slot 7, HardDisk.md) to plug in, a
+No‑Slot Clock under the ROM to switch on (*Clocks*), the language card and
+the Disk II to take out (*Cards*, below). Code: `Sources/Apple2Kit/Emulator/Apple2Machine.swift`,
+the cards in `Sources/Apple2Kit/Peripheral/`.
 
 ## Memory map
 
@@ -16,7 +18,7 @@ in. Code: `Sources/Apple2Kit/Emulator/Apple2Machine.swift`, the cards in
 | $2000‑$3FFF / $4000‑$5FFF | hi‑res page 1 / 2 | (RAM) |
 | $C000‑$C0FF | soft switches, slot I/O | `io` |
 | $C100‑$C7FF | slot ROMs: $C600 (Disk II boot ROM) and the cards' (`insert`, their page in `cpu.mem`), the rest reads 0 | `read` |
-| $C800‑$CFFF | slots' shared ROM: none, reads 0 | `read` |
+| $C800‑$CFFF | slots' shared ROM: the expansion ROM (`PeripheralCard.expansionROM`, the ThunderClock's) of the card whose $Cn00‑$CnFF was read or written last, until $CFFF is; else 0 | `read` |
 | $D000‑$FFFF | ROM (12K), or the language card's RAM | `read`/`write`, `LanguageCard`; RAM read and written: `cpu.mem` |
 
 The `MOS6502` CPU has a flat 64K `mem`. Every page from $C0 up is one of its
@@ -51,6 +53,7 @@ boots, the CPU's vectors are RAM, the app loads the program and starts it).
 | `disk2.rom` | 256 | the Disk II boot ROM (P5, 16 sectors) at $C600 |
 | `apple2e.rom` | 16K | $C000‑$FFFF of the unenhanced //e: its firmware at $C100‑$CFFF (80 columns at $C300/$C800), Applesoft and the monitor at $D000 |
 | `apple2ee.rom` | 16K | $C000‑$FFFF of the enhanced //e, laid out the same; its code uses the 65C02's instructions |
+| `ThunderClockPlus.rom` | 2K | the ThunderClock Plus's firmware: its first page at $Cn00, all of it at $C800 (optional: without it there is no ThunderClock) |
 
 **Booting:** at power‑on the ][+'s autostart ROM scans the slots from 7
 down for a disk controller ($Cn01 = $20, $Cn03 = $00, $Cn05 = $03) and jumps
@@ -91,7 +94,42 @@ where nothing drives the bus. There is no floating‑bus emulation.
 | $C070 | R/W | start the paddle timers |
 | $C07F | R | the //e: DHIRES in bit 7 (RDDHIRES) |
 | $C080‑$C08F | R/W | language card (below) |
-| $C090‑$C0FF | | slot n I/O at $C080 + n × $10; slot 6 = $C0E0‑$C0EF: the Disk II (DiskII.md); slot 4: the mouse card (Mouse, below); slot 7: the hard disk controller has none (HardDisk.md) |
+| $C090‑$C0FF | | slot n I/O at $C080 + n × $10; slot 6 = $C0E0‑$C0EF: the Disk II (DiskII.md); slot 4: the mouse card (Mouse, below); slot 5 = $C0D0: the ThunderClock's clock chip (Clocks, below); slot 7: the hard disk controller has none (HardDisk.md); an empty slot's read 0 |
+
+## Cards
+
+Every card is a `PeripheralCard` (Peripheral/PeripheralCard.swift), a
+class the machine asks for its ROM page ($Cn00‑$CnFF, in `cpu.mem` while
+it is in), its 16 switches ($C080 + slot × 16), firmware run in Swift at
+trapped addresses in its ROM page (`firmwareEntries`, `runFirmware`: the
+mouse card's routines, the hard disk's boot and driver), a 2K expansion
+ROM at $C800 (`expansionROM`: the ThunderClock's; in from an access to
+$Cn00‑$CnFF until one to $CFFF, as each card switches its own), an IRQ line
+asked before each instruction (`isServed`, `serve`: the mouse card's),
+power‑on and RESET, and a `copy` for `Apple2Machine.copy`.
+
+| Slot | Card | At first | Out |
+|---|---|---|---|
+| 0 | `LanguageCard` | in | the ][/][+ only (the //e's is built in, a machine without ROM keeps it): 48K, the ROM at $D000‑$FFFF, $C080‑$C08F nothing – ProDOS says *REQUIRES 64K* |
+| 4 | `MouseCard` | out | |
+| 5 | `ThunderClockCard` | out | only with `ThunderClockPlus.rom` (else not among the cards) |
+| 6 | `DiskII` | in | nothing boots from slot 6, its switches read 0; the disks stay in the drives |
+| 7 | `HardDiskCard` | out | its images stay attached |
+| 1‑3 | a host's (`insert(_:slot:)`) | in | |
+
+`Apple2Machine.cards` lists them all, plugged in or not (`isPlugged`,
+each with its `slot`, `name` and `id`); `plug(_:_:)` puts one in or takes
+it out (`canUnplug`), and `slots` has the ones in. The machine's own start
+afresh as they go in or out (the language card's RAM cleared), a host's
+goes as it is. `mouseEnabled`, `thunderClockEnabled`, `hardDiskEnabled`,
+`diskIIEnabled` and `languageCardEnabled` are the same switches by name. The state keeps which
+are in. `Apple2` has them for a menu: `cards` (`CardStatus`) and
+`pluggedCards` (by `id`, kept across a model switch), `plug(_:_:)`.
+
+The Disk II's switches go to it straight, and the language card's flags
+are kept in the machine (`cardReadsRAM`, `cardWritesRAM`): code reading
+$C0EC or running in the ROM goes no slower than before the cards were
+classes.
 
 ## Language card ($C080‑$C08F)
 
@@ -175,11 +213,59 @@ push buttons (`buttons`: the host's keys) and a two‑axis joystick
 A host's own routine reads them at a cycle of its own: `triggerPaddles(at:)`,
 `paddleRunning(_:at:)`, `readKeyboard(at:)`, `clearKeyStrobe(at:)`.
 
+## Clocks
+
+Two, each keeping the host's time (`Apple2Machine.clockTime`, for a test
+its own): a card ProDOS finds by itself, and a chip a program needs its
+own driver for, which has the year as well.
+
+**ThunderClock Plus** (`ThunderClockCard`, slot 5, `thunderClockEnabled`;
+`Apple2.thunderClock`). Its own firmware runs (`ThunderClockPlus.rom`):
+the first page at $Cn00, where ProDOS looks for $08 $28 $58 $70 at $Cn00,
+$Cn02, $Cn04, $Cn06, and the 2K at $C800. ProDOS's driver writes `#`
+(numeric) to $Cn0B, then $Cn08 puts the time in the input buffer, $200:
+`MO,DW,DT,HR,MN,SC` and RETURN (month, day of the week 00 Sunday, day,
+hour, minute, second). The firmware talks to a NEC µPD1990AC
+(`UPD1990AC`) through $C080 + slot × 16: written, bit 0 DATA IN, 1 CLK, 2
+STB, 3‑5 the command C0‑C2; read, bit 7 DATA OUT. Its 40‑bit register, low
+bit first: seconds, minutes, hours, day (BCD), day of the week and month
+(4 bits each). The commands, taken as STB goes high: 0 hold, 1 shift (at
+each rise of CLK, DATA IN in at the top, DATA OUT the low bit), 2 set the
+time from the register (kept as how far it is from the host's: the chip is
+battery‑backed, a power cycle keeps it), 3 the time into the register; 4‑7
+(test pulses) nothing. Holding or reading, DATA OUT is a 1 Hz signal.
+
+The chip has **no year**: ProDOS works it out from the date and the day
+of the week with a table of 7 years in its driver. ProDOS 2.4.1's is
+1993‑1998, so it dates files in 2026 as 1998 (the day and time right);
+a ProDOS with a newer table gets the year right while it lasts.
+
+**No‑Slot Clock** (`NoSlotClock`, a Dallas SmartWatch DS1216,
+`noSlotClockEnabled`; `Apple2.noSlotClock`). Under a ROM, reached through
+its addresses as in AppleWin: the //e's internal ROM at $C300‑$C3FF
+(while it is the one there) and at $C800‑$C8FF with INTCXROM on; the
+][/][+'s at $F800‑$FFFF while the ROM is read and the language card's RAM
+isn't written. An access with A2 low writes the bit on A0, one with A2
+high reads the bit on D0, the rest of the byte the ROM's. Until 64 bits
+written match $5CA33AC55CA33AC5 (low bit first; a read starts over, a bit
+that doesn't match ignores the rest) the ROM reads as it is; then 64 bits
+come out, low first, two BCD digits each: hundredths, seconds, minutes,
+hours, day of the week (1 Sunday), day, month, year (00‑99). Written, the
+bits go nowhere (the host's time stays). ProDOS has no driver for it:
+`NS.CLOCK.SYSTEM` on the boot disk is one – from a2stuff's ProDOS drivers,
+https://github.com/a2stuff/prodos-drivers (*Releases*: a disk image, `prodos-drivers.po`, with it and the
+others). Copy it to the boot disk as the first `.SYSTEM` file: it installs
+the driver if it finds the clock and starts the next `.SYSTEM` file (put
+`BASIC.SYSTEM` or `QUIT.SYSTEM` after it). The 1990 original (AppleWin's
+`docs/NoSlotClock`) looks at $C300, $C100‑$C700 and $C800 only, so on a
+][/][+ (the clock at $F800) it finds none; `Playground/noslotclock.bas`
+reads the clock without a driver.
+
 ## Mouse
 
-`MouseCard`, an AppleMouse II in slot 4, is always in the machine (like the
-Disk II) and seen by the code while `mouseEnabled` (else the slot is
-empty); put in, it starts afresh. The card's ROM and microcontroller aren't
+`MouseCard`, an AppleMouse II in slot 4, is one of the machine's cards
+(*Cards*), in while `mouseEnabled` (else the slot is empty); put in, it
+starts afresh. The card's ROM and microcontroller aren't
 emulated (AppleWin runs Apple's firmware): its ROM page has what programs
 look for – the Pascal firmware's bytes ($Cn05 $38, $Cn07 $18, $Cn0B $01),
 the mouse's ID ($Cn0C $20, $CnFB $D6), the firmware's table at $Cn12‑$Cn19 –

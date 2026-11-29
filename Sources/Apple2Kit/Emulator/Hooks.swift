@@ -11,7 +11,7 @@ public nonisolated struct HookID: Hashable, Sendable {
 /// (`addNative`), run where a JSR calls a routine (and a JMP, if it asks).
 /// They own the CPU's trap bits (`CPU6502.traps`, `callTraps`,
 /// `jumpTraps`): a bit is set while a hook (a native) switched on is at its
-/// address, or the mouse card's firmware.
+/// address, or a card's firmware.
 nonisolated struct Hooks {
     enum Kind {
         /// True: it handled the instruction.
@@ -131,12 +131,11 @@ public nonisolated extension Apple2Machine {
     func isHooked(_ address: UInt16) -> Bool { hooks.active[address] != nil }
 
     /// The trap at `address` is set while a hook switched on is there, or
-    /// the mouse card's or the hard disk's firmware; the call trap while a
+    /// a card's firmware (`PeripheralCard.firmwareEntries`); the call trap while a
     /// native is.
     internal func refreshTrap(_ address: UInt16) {
         cpu.traps[Int(address)] = hooks.active[address] != nil
-            || mouseEnabled && MouseCard.Call.allCases.contains { $0.entry == address }
-            || hardDiskEnabled && (address == HardDiskCard.Entry.boot || address == HardDiskCard.Entry.driver)
+            || isFirmwareEntry(address)
         cpu.callTraps[Int(address)] = hooks.natives[address] != nil
         cpu.jumpTraps[Int(address)] = hooks.natives[address]?.nativeOnJump ?? false
     }

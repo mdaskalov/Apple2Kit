@@ -44,3 +44,12 @@ The installer at `$61C0` copies the clear routine to `$0331` and sets the ampers
 
 The handler uses Applesoft's expression parser for coordinates and radius, then returns control at the next statement boundary. The line routine uses Bresenham's algorithm, and the box routine draws four lines. The circle routine uses the integer midpoint algorithm and one vertical scanline per two horizontal dots to account for the display's pixel shape. [Merlin assembly source](dhgr.s)
 
+
+# Clock checks
+
+Two Applesoft programs to paste in (DOS 3.3, ProDOS's BASIC.SYSTEM, or no disk):
+
+- `thunderclock.bas` finds a ThunderClock Plus in any slot (its ID bytes), reads it through its firmware as ProDOS does (`#` to $Cn0B, then $Cn08 puts `MO,DW,DT,HR,MN,SC` in $200).
+- `noslotclock.bas` opens a No-Slot Clock (under the //e's $C300 ROM, the ][+'s $F800 ROM) with NS.CLOCK.SYSTEM's pattern and reads its 8 BCD bytes, the year included.
+
+Under ProDOS both then say whether ProDOS has a clock driver ($BF06 a JMP) and print the date from GET_TIME. ProDOS finds the ThunderClock by itself; the No-Slot Clock needs a driver on the boot disk, so without one ProDOS's date stays 0. `NS.CLOCK.SYSTEM` is one: it is in a2stuff's ProDOS drivers, [https://github.com/a2stuff/prodos-drivers](https://github.com/a2stuff/prodos-drivers) (the *Releases* have a disk image, `prodos-drivers.po`). Copy it to the boot disk as the first `.SYSTEM` file; it installs the driver and starts the next one (`BASIC.SYSTEM`).

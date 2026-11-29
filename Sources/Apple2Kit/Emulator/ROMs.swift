@@ -10,8 +10,10 @@ import Foundation
 /// | `apple2e.rom` | 16K | $C000-$FFFF of the unenhanced Apple //e |
 /// | `apple2ee.rom` | 16K | $C000-$FFFF of the enhanced Apple //e |
 /// | `disk2.rom` | 256 bytes | the Disk II's boot ROM (P5, 16 sectors) |
+/// | `ThunderClockPlus.rom` | 2K | the ThunderClock Plus's firmware (optional) |
 ///
-/// Only the model's ROM and `disk2.rom` are needed.  From the app's bundle
+/// Only the model's ROM and `disk2.rom` are needed; without
+/// `ThunderClockPlus.rom` there is no ThunderClock (`Apple2Machine.cards`).  From the app's bundle
 /// (`Source.bundle`) they are looked up in `roms/` in its resources, or the
 /// resources themselves (an Xcode group such as `Resources/roms` is copied
 /// there flat).
@@ -37,13 +39,15 @@ public nonisolated enum ROMs {
                 "The ROM \(name).rom is missing (\(directory?.path ?? "the app's resources, or roms/ in them")). "
                     + "The app provides the ROMs (see Apple2Kit's README), or runs without them (`roms: .none`)."
             case .size(let name, let size):
-                "The ROM \(name).rom is \(size) bytes, not \(name == "disk2" ? "256" : name.hasPrefix("apple2e") ? "16K" : "12K")."
+                "The ROM \(name).rom is \(size) bytes, not \(name == diskROMName ? "256" : name == clockROMName ? "2K" : name.hasPrefix("apple2e") ? "16K" : "12K")."
             }
         }
     }
 
     /// The Disk II's boot ROM.
     public static let diskROMName = "disk2"
+    /// The ThunderClock Plus's firmware.
+    public static let clockROMName = "ThunderClockPlus"
 
     /// `name`.rom from `directory`, or from the app's bundle.
     public static func load(_ name: String, from directory: URL? = nil) throws -> [UInt8] {
@@ -67,6 +71,8 @@ public nonisolated enum ROMs {
         guard rom.count == model.romSize else { throw ROMError.size(model.romName, rom.count) }
         let diskROM = try load(diskROMName, from: directory)
         guard diskROM.count == 0x100 else { throw ROMError.size(diskROMName, diskROM.count) }
-        return Apple2Machine(model: model, rom: rom, diskROM: diskROM)
+        let clockROM = try? load(clockROMName, from: directory)
+        if let clockROM, clockROM.count != ThunderClockCard.romSize { throw ROMError.size(clockROMName, clockROM.count) }
+        return Apple2Machine(model: model, rom: rom, diskROM: diskROM, clockROM: clockROM)
     }
 }

@@ -38,7 +38,7 @@ struct HardDiskTests {
         let m = try Self.machine()
         let page = (0 ... 0xFF).map { m.cpu.read(0xC700 + UInt16($0)) }
         #expect([page[1], page[3], page[5], page[7]] == [0x20, 0x00, 0x03, 0x3C])
-        #expect(page[0xFF] == 0x0A && page[0xFE] & 0x03 == 0x03)
+        #expect(page[0xFF] == 0x0A && page[0xFE] == 0x9F)  // removable, two volumes, the four commands
         m.hardDiskEnabled = false
         #expect(m.cpu.read(0xC701) == 0)        // the slot empty
         #expect(!m.cpu.traps[Int(HardDiskCard.Entry.driver)])
@@ -73,6 +73,38 @@ struct HardDiskTests {
         #expect(try Self.call(m, .write) == (HardDiskCard.Error.writeProtected, true))
         m.attachHardDisk(nil)
         #expect(try Self.call(m, .status) == (HardDiskCard.Error.noDevice, true))
+    }
+
+    /// Drive 2 (the unit's bit 7) has its own image: STATUS, READ and
+    /// WRITE go to it, its writes are its own.
+    @Test func theSecondDrive() throws {
+        let m = try Self.machine()
+        #expect(try Self.call(m, .read, unit: 0xF0) == (HardDiskCard.Error.noDevice, true))  // none yet
+        m.attachHardDisk(try Self.image(blocks: 40, name: "two.hdv"), drive: 1)
+        #expect(try Self.call(m, .status, unit: 0xF0) == (0, false) && m.cpu.x == 40)
+        #expect(try Self.call(m, .status) == (0, false) && m.cpu.x == 16)
+        #expect(try Self.call(m, .read, unit: 0xF0, block: 33) == (0, false))
+        #expect(m.cpu.mem[0x2000 ..< 0x2200].allSatisfy { $0 == 33 })
+        for i in 0 ..< 512 { m.cpu.mem[0x3000 + i] = 0xEE }
+        #expect(try Self.call(m, .write, unit: 0xF0, buffer: 0x3000, block: 2) == (0, false))
+        #expect(m.hardDisk.images[1]?.block(2).allSatisfy { $0 == 0xEE } == true)
+        #expect(m.hardDisk.images[0]?.block(2).allSatisfy { $0 == 2 } == true)
+        #expect(m.takeHardDiskWrites(drive: 1) == [2] && m.takeHardDiskWrites(drive: 0).isEmpty)
+        #expect(m.hardDisk.lastAccesses[1] != nil && m.hardDisk.lastAccesses[0] == nil)
+        m.setHardDiskWriteProtected(true, drive: 1)
+        #expect(try Self.call(m, .write, unit: 0xF0) == (HardDiskCard.Error.writeProtected, true))
+        #expect(try Self.call(m, .write) == (0, false))      // drive 1 isn't
+        let c = m.copy()
+        #expect(c.hardDisk.images[1]?.name == "two.hdv" && c.hardDisk.images[1]?.writeProtected == true)
+        m.attachHardDisk(nil, drive: 1)
+        #expect(c.hardDisk.images[1] != nil)                  // the copy's own
+    }
+
+    @Test func blankImages() {
+        let image = HardDiskImage.blank(blocks: 1600)
+        #expect(image.blockCount == 1600 && image.name == "Untitled.hdv" && !image.writeProtected)
+        #expect(image.blocks.allSatisfy { $0 == 0 })
+        #expect(HardDiskImage.blankSizes.first?.blocks == HardDiskImage.maxBlocks)
     }
 
     @Test func a2MGImage() throws {
@@ -170,4 +202,32 @@ func withoutAnImageTheScanGoesOn(model: Apple2.Model) throws {
     #expect(data[3 * 512 ..< 4 * 512].allSatisfy { $0 == 0x5A } && data[0 ..< 3 * 512].allSatisfy { $0 == 0 })
     apple.detachHardDisk()
     #expect(apple.hardDiskName == nil && apple.machine.hardDisk.image == nil)
+}
+
+/// A blank image made as a file (`newHardDisk`) in drive 2: its blocks
+/// zeros, written in place; a read-only file locks the protection on.
+@MainActor
+@Test func newHardDiskMakesItsFile() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("new.hdv")
+    let apple = Apple2(roms: .none)
+    apple.hardDisk = true
+    apple.newHardDisk(at: url, blocks: 1600, drive: 1)
+    #expect(try Data(contentsOf: url).count == 1600 * 512)
+    #expect(apple.hardDisks[1].name == "new.hdv" && apple.hardDisks[1].blocks == 1600 && !apple.hardDisks[1].inMemory)
+    #expect(apple.hardDisks[0].name == nil)
+    for i in 0 ..< 512 { apple.machine.cpu.mem[0x2000 + i] = 0x11 }
+    try HardDiskTests.call(apple.machine, .write, unit: 0xF0, buffer: 0x2000, block: 1599)
+    #expect(apple.hardDiskFileData(drive: 1)?.suffix(512).allSatisfy { $0 == 0x11 } == true)   // flushed first
+    apple.setHardDiskWriteProtected(true, drive: 1)
+    #expect(apple.hardDisks[1].writeProtected && !apple.hardDisks[1].locked)
+    apple.setHardDiskWriteProtected(false, drive: 1)
+    #expect(!apple.hardDisks[1].writeProtected)
+    try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+    apple.attachHardDisk(url, drive: 1)
+    #expect(apple.hardDisks[1].locked && apple.hardDisks[1].writeProtected)
+    apple.setHardDiskWriteProtected(false, drive: 1)
+    #expect(apple.hardDisks[1].writeProtected)          // stays on
 }

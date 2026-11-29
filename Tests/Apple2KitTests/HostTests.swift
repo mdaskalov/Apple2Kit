@@ -50,10 +50,11 @@ import Testing
         #expect(m.cpu.read(0xC600) == 0 && m.cpu.read(0xC300) == 0)     // no ROM in the slots
     }
 
-    private final class Card: Apple2Card {
-        let romPage = (0 ..< 256).map { UInt8($0 ^ 0x5A) }
+    private final class Card: PeripheralCard {
+        let page = (0 ..< 256).map { UInt8($0 ^ 0x5A) }
         var accessed: [Int] = []
-        func access(_ n: Int, write: Bool, value: UInt8, cycles: UInt64) -> UInt8 {
+        override var romPage: [UInt8]? { page }
+        override func access(_ n: Int, write: Bool, value: UInt8, cycles: UInt64) -> UInt8 {
             accessed.append(n)
             return 0x77
         }
@@ -62,11 +63,11 @@ import Testing
     @Test func cardsAndTheHook() {
         let m = Apple2Machine(model: .apple2e, rom: nil, diskROM: nil)
         let card = Card()
-        m.insert(card, slot: 5)
-        #expect(m.cpu.read(0xC50C) == 0x0C ^ 0x5A && m.cpu.mem[0xC5FB] == 0xFB ^ 0x5A)
-        #expect(m.cpu.read(0xC0D3) == 0x77 && card.accessed == [3])
-        m.insert(nil, slot: 5)
-        #expect(m.cpu.read(0xC50C) == 0 && m.cpu.read(0xC0D3) == 0)
+        m.insert(card, slot: 2)
+        #expect(m.cpu.read(0xC20C) == 0x0C ^ 0x5A && m.cpu.mem[0xC2FB] == 0xFB ^ 0x5A)
+        #expect(m.cpu.read(0xC0A3) == 0x77 && card.accessed == [3])
+        m.insert(nil, slot: 2)
+        #expect(m.cpu.read(0xC20C) == 0 && m.cpu.read(0xC0A3) == 0)
 
         var seen: [(UInt16, Bool)] = []
         m.ioHook = { address, write, _ in
