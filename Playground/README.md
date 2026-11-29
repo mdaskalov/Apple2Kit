@@ -27,13 +27,14 @@ For a disk-based setup, import the file as `DHGR` with binary file type and load
 
 ```basic
 10 HIMEM: 8192
-20 &DHGR:&CLS
-30 &BOX 4,4,555,187
-40 &LINE 4,4,555,187
-50 &PLOT 20,20
-60 FOR R=16 TO 144 STEP 16
-70 &CIRCLE 280,96,R
-80 NEXT R
+20 PRINT  CHR$ (4);"BRUN DHGR"
+30 &DHGR:&CLS
+40 &BOX 4,4,555,187
+50 &LINE 4,4,555,187
+60 &PLOT 20,20
+70 FOR R=16 TO 144 STEP 16
+80 &CIRCLE 280,96,R
+90 NEXT R
 ```
 
 `HIMEM: 8192` keeps BASIC allocations below graphics memory. After running the demo, type `TEXT:POKE 49164,0:POKE 49247,0` and press Return to restore 40-column text.
