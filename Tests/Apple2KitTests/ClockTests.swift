@@ -80,7 +80,7 @@ struct ClockTests {
 
     @Test(.enabled(if: hasClockROM, "no ThunderClockPlus.rom")) func theCardIsAThunderClock() throws {
         let m = try ROMs.machine(.apple2Plus, roms: .directory(Self.romDirectory))
-        #expect(m.cards.map(\.slot) == [0, 4, 5, 6, 7])
+        #expect(m.cards.map(\.slot) == [0, 4, 4, 4, 5, 6, 7])
         #expect(!m.thunderClockEnabled && m.cpu.read(0xC500) == 0)
         m.thunderClockEnabled = true
         #expect(m.slots[5] === m.thunderClock)
@@ -121,6 +121,14 @@ struct ClockTests {
         let restored = try ROMs.machine(.apple2Plus, roms: .directory(Self.romDirectory))
         try restored.restore(m.state)
         #expect(restored.thunderClockEnabled && restored.noSlotClockEnabled && restored.cpu.read(0xC800) == 0x08)
+    }
+
+    /// Put in slot 2, its ROM page is at $C200 and its expansion ROM follows.
+    @Test(.enabled(if: hasClockROM, "no ThunderClockPlus.rom")) func theCardInAnotherSlot() throws {
+        let m = try ROMs.machine(.apple2Plus, roms: .directory(Self.romDirectory))
+        #expect(m.put(.thunderClock, inSlot: 2) && m.slots[5] == nil)
+        #expect([0xC200, 0xC202, 0xC204, 0xC206].map { m.cpu.read($0) } == [0x08, 0x28, 0x58, 0x70])
+        #expect(m.cpu.read(0xC800) == 0x08)
     }
 
     @Test func noROMNoThunderClock() {

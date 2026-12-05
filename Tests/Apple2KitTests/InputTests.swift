@@ -26,6 +26,75 @@ import Testing
         #expect(m.cpu.read(0xC000) == 0x41)
     }
 
+    /// A loop reading keys as GETLN does: wait for the strobe, take the
+    /// key, clear the strobe.  Its keys at $0300 on, their count at $06.
+    private static func keyReader(_ m: Apple2Machine) {
+        let code: [UInt8] = [
+            0xAD, 0x00, 0xC0,   // 0800 LDA $C000
+            0x10, 0xFB,         //      BPL 0800
+            0x8D, 0x10, 0xC0,   //      STA $C010
+            0xA6, 0x06,         //      LDX $06
+            0x9D, 0x00, 0x03,   //      STA $0300,X
+            0xE6, 0x06,         //      INC $06
+            0x4C, 0x00, 0x08,   //      JMP 0800
+        ]
+        m.writeMain(code, at: 0x800)
+        m.writeMain([0], at: 0x06)
+        m.cpu.pc = 0x800
+    }
+
+    private static func keysRead(_ m: Apple2Machine) -> [UInt8] {
+        (0 ..< Int(m.peek(0x06))).map { m.peek(UInt16(0x300 + $0)) }
+    }
+
+    @Test func keysTypedBetweenTwoBurstsAreAllRead() throws {
+        for model in [Apple2Machine.Model.apple2Plus, .apple2e] {
+            let m = Apple2Machine(model: model, rom: nil, diskROM: nil)
+            Self.keyReader(m)
+            try m.run(cycles: 1000)
+            // three keys before the CPU runs again: the latch can hold one
+            for (i, c) in "LS ".utf8.enumerated() {
+                m.keyDown(c, id: i)
+                m.keyUp(id: i)
+            }
+            try m.run(cycles: Apple2Machine.cyclesPerFrame)
+            #expect(Self.keysRead(m) == [0xCC, 0xD3, 0xA0])
+            // a key typed a frame on goes in at once
+            try m.run(cycles: Apple2Machine.cyclesPerFrame)
+            m.keyDown(0x41, id: 9)
+            #expect(m.keyboard.latch == 0xC1)
+            m.keyUp(id: 9)
+        }
+    }
+
+    @Test func aKeyHeldBackAndLetGoDoesNotRepeat() throws {
+        let m = Apple2Machine(model: .apple2e, rom: nil, diskROM: nil)
+        Self.keyReader(m)
+        try m.run(cycles: 1000)
+        m.keyDown(0x41, id: 1)
+        m.keyUp(id: 1)
+        m.keyDown(0x42, id: 2)          // held back
+        m.keyUp(id: 2)
+        try m.run(cycles: 2 * Int(Keyboard.repeatDelay))
+        #expect(Self.keysRead(m) == [0xC1, 0xC2])
+        #expect(m.cpu.read(0xC010) & 0x80 == 0)        // no key down
+    }
+
+    @Test func aProgramNotReadingLosesKeysAsOnTheMachine() throws {
+        let m = Apple2Machine(model: .apple2Plus, rom: nil, diskROM: nil)
+        m.writeMain([0x4C, 0x00, 0x08], at: 0x800)     // JMP 0800: no reads
+        m.cpu.pc = 0x800
+        try m.run(cycles: 1000)
+        m.keyDown(0x41, id: 1)
+        m.keyDown(0x42, id: 2)                          // held back a frame
+        #expect(m.keyboard.latch == 0xC1)
+        try m.run(cycles: Apple2Machine.cyclesPerFrame + 10)
+        #expect(m.keyboard.latch == 0xC2)               // then over the first, unread
+        try m.run(cycles: Apple2Machine.cyclesPerFrame + 10)
+        m.keyDown(0x43, id: 3)                          // the latch's key a frame old: over it
+        #expect(m.keyboard.latch == 0xC3)
+    }
+
     @Test func thePlusDoesNotRepeat() {
         let m = Apple2Machine(model: .apple2Plus, rom: nil, diskROM: nil)
         m.keyDown(0x41, id: 1)
