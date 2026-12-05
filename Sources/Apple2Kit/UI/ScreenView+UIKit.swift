@@ -351,20 +351,23 @@ final class ScreenUIView: UIView, UIKeyInput {
         control = on
         #if os(iOS)
         controlItem?.isSelected = on
+        controlButton?.isSelected = on
         #endif
     }
 
     var hasText: Bool { true }                 // delete always comes
 
+    /// A key typed as a key press (`Apple2.press`, so `keyFilter` sees it,
+    /// Return too); more at once (dictation, a paste) typed as text.
     func insertText(_ text: String) {
-        if control {
-            pressControl(false)
-            if let c = KeyMap.ascii(characters: text, ignoringModifiers: text, control: true, lowercase: false) {
-                emulator.press(c)
-            }
-            return
+        let control = control
+        pressControl(false)
+        if text.count == 1, let c = KeyMap.ascii(characters: text == "\n" ? "\r" : text, ignoringModifiers: text,
+                                                 control: control, lowercase: emulator.typesLowercase) {
+            emulator.press(c)
+        } else if !control {
+            emulator.type(text)                 // \n is return; capitals with caps lock
         }
-        emulator.type(text)                     // \n is return; capitals with caps lock
     }
 
     func deleteBackward() { emulator.press(KeyMap.left) }
@@ -380,28 +383,92 @@ final class ScreenUIView: UIView, UIKeyInput {
 
     #if os(iOS)
     private var controlItem: UIBarButtonItem?
+    private var controlButton: UIButton?
 
-    /// The keys the on-screen keyboard lacks: esc, ctrl (for the next key),
-    /// the arrows.
-    private lazy var keyBar: UIToolbar = {
-        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-        func key(_ title: String, _ ascii: UInt8) -> UIBarButtonItem {
-            UIBarButtonItem(title: title, primaryAction: UIAction { [unowned self] _ in
+    /// A key the on-screen keyboard lacks: its name (VoiceOver's), its
+    /// symbol, what it types; nil: ctrl, for the next key.
+    private typealias Key = (name: String, symbol: String, ascii: UInt8?)
+
+    /// esc, ctrl, tab; the arrows.
+    private static let keys: (leading: [Key], trailing: [Key]) = (
+        [("esc", "escape", KeyMap.escape), ("ctrl", "control", nil), ("tab", "arrow.right.to.line", KeyMap.tab)],
+        [("left", "arrow.left", KeyMap.left), ("right", "arrow.right", KeyMap.right),
+         ("up", "arrow.up", KeyMap.up), ("down", "arrow.down", KeyMap.down)])
+
+    private func action(for key: Key) -> UIAction {
+        UIAction(title: key.name, image: UIImage(systemName: key.symbol)) { [unowned self] _ in
+            if let ascii = key.ascii {
                 pressControl(false)
                 emulator.press(ascii)
-            })
+            } else {
+                pressControl(!control)
+            }
         }
-        let control = UIBarButtonItem(title: "ctrl", primaryAction: UIAction { [unowned self] _ in
-            pressControl(!self.control)
-        })
-        controlItem = control
-        bar.items = [key("esc", KeyMap.escape), control, .flexibleSpace(),
-                     key("←", KeyMap.left), key("→", KeyMap.right), key("↑", KeyMap.up), key("↓", KeyMap.down)]
-        bar.sizeToFit()
+    }
+
+    /// The keys as the iPad's shortcuts bar has them.
+    private lazy var keyItems: (leading: [UIBarButtonItem], trailing: [UIBarButtonItem]) = {
+        func items(_ keys: [Key]) -> [UIBarButtonItem] {
+            keys.map { key in
+                let item = UIBarButtonItem(primaryAction: action(for: key))
+                if key.ascii == nil { controlItem = item }
+                return item
+            }
+        }
+        return (items(Self.keys.leading), items(Self.keys.trailing))
+    }()
+
+    /// On the iPad the keys are in the keyboard's own shortcuts bar.
+    override var inputAssistantItem: UITextInputAssistantItem {
+        let item = super.inputAssistantItem
+        if traitCollection.userInterfaceIdiom == .pad, item.leadingBarButtonGroups.first?.barButtonItems != keyItems.leading {
+            item.leadingBarButtonGroups = [UIBarButtonItemGroup(barButtonItems: keyItems.leading, representativeItem: nil)]
+            item.trailingBarButtonGroups = [UIBarButtonItemGroup(barButtonItems: keyItems.trailing, representativeItem: nil)]
+        }
+        return item
+    }
+
+    /// The iPhone's keyboard has no shortcuts bar: a bar over it, of small
+    /// buttons that fit the narrowest iPhone (a toolbar's don't: the rest
+    /// go in its overflow menu).
+    private lazy var keyBar: UIView = {
+        let bar = UIInputView(frame: CGRect(x: 0, y: 0, width: 320, height: 44), inputViewStyle: .keyboard)
+        func buttons(_ keys: [Key]) -> UIStackView {
+            let stack = UIStackView(arrangedSubviews: keys.map { key in
+                let button = UIButton(configuration: .gray())
+                button.configurationUpdateHandler = { button in
+                    var config = button.isSelected ? UIButton.Configuration.filled() : .gray()
+                    config.image = UIImage(systemName: key.symbol)
+                    config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 14,
+                                                                                              weight: .medium)
+                    config.cornerStyle = .medium
+                    button.configuration = config
+                }
+                button.addAction(action(for: key), for: .primaryActionTriggered)
+                button.accessibilityLabel = key.name
+                if key.ascii == nil { controlButton = button }
+                NSLayoutConstraint.activate([button.widthAnchor.constraint(equalToConstant: 38),
+                                             button.heightAnchor.constraint(equalToConstant: 32)])
+                return button
+            })
+            stack.spacing = 6
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            bar.addSubview(stack)
+            return stack
+        }
+        let leading = buttons(Self.keys.leading), trailing = buttons(Self.keys.trailing)
+        NSLayoutConstraint.activate([
+            leading.leadingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+            trailing.trailingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            leading.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            trailing.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+        ])
         return bar
     }()
 
-    override var inputAccessoryView: UIView? { keyBar }
+    override var inputAccessoryView: UIView? {
+        traitCollection.userInterfaceIdiom == .pad ? nil : keyBar
+    }
     #endif
 }
 
