@@ -198,24 +198,11 @@ public struct MachineInfoView: View {
 
 // MARK: previews
 
-/// A machine without ROMs (none are needed to show the switches), its
-/// registers set to something to look at and a few switches thrown.
-private func previewMachine(_ model: Apple2.Model) -> Apple2 {
-    let apple = Apple2(model: model, roms: .none)
-    let cpu = apple.machine.cpu
-    (cpu.a, cpu.x, cpu.y) = (0xC1, 0xB5, 0x8D)      // "A", "5", a control character (·)
-    (cpu.pc, cpu.sp, cpu.p) = (0xFDED, 0xF3, 0xB1)  // N, -, B and C set
-    var switches: [UInt16] = [0xC051, 0xC053, 0xC057, 0xC05B, 0xC08B, 0xC08B]
-    if model.isIIe { switches += [0xC001, 0xC00D] }
-    switches.forEach(apple.throwSwitch)             // each refreshes the status
-    return apple
-}
-
 #Preview("Apple //e") {
-    MachineInfoView(previewMachine(.apple2e))
+    MachineInfoView(.preview(.apple2e))
 }
 
 #Preview("Apple ][+") {
-    MachineInfoView(previewMachine(.apple2Plus))
+    MachineInfoView(.preview(.apple2Plus))
 }
 #endif

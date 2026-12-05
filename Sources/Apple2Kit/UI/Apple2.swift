@@ -821,6 +821,21 @@ public final class Apple2 {
     public var memoryDump: (memory: [UInt8], languageCard: [UInt8]) {
         (machine.cpu.mem, machine.languageCardRAM)
     }
+
+    // MARK: previews
+
+    /// For SwiftUI previews: a machine without ROMs (none are needed to show
+    /// it), its registers set to something to look at and a few switches thrown.
+    public static func preview(_ model: Model = .apple2e) -> Apple2 {
+        let apple = Apple2(model: model, roms: .none)
+        let cpu = apple.machine.cpu
+        (cpu.a, cpu.x, cpu.y) = (0xC1, 0xB5, 0x8D)      // "A", "5", a control character (·)
+        (cpu.pc, cpu.sp, cpu.p) = (0xFDED, 0xF3, 0xB1)  // N, -, B and C set
+        var switches: [UInt16] = [0xC051, 0xC053, 0xC057, 0xC05B, 0xC08B, 0xC08B]
+        if model.isIIe { switches += [0xC001, 0xC00D] }
+        switches.forEach(apple.throwSwitch)             // each refreshes the status
+        return apple
+    }
 }
 
 /// `v` in hex, `digits` long.
