@@ -92,9 +92,9 @@ public nonisolated struct DiskImage {
         trackMap = (0 ..< DiskImage.quarterTracks).map { $0 / 4 < DiskImage.tracks ? $0 / 4 : nil }
         switch data.count {
         case DiskImage.sectorImageSize:
-            format = ext == "po" ? .prodos : ext == "do" ? .dos : SectorOrder.detect(data)
+            format = SectorOrder.detect(data, extension: ext)
             sectorData = data
-            let order = format == .prodos ? SectorOrder.prodos : SectorOrder.dos
+            let order = SectorOrder(format)
             nibbles = (0 ..< DiskImage.tracks).map { DiskImage.nibblize(track: $0, of: data, order: order) }
         case DiskImage.nibImageSize:
             format = .nib
@@ -197,7 +197,7 @@ public nonisolated struct DiskImage {
             self.woz = woz
             return woz.fileData()
         case .dos, .prodos:
-            let order = format == .prodos ? SectorOrder.prodos : SectorOrder.dos
+            let order = SectorOrder(format)
             for track in dirtyTracks.sorted() where track < DiskImage.tracks {
                 for (physical, bytes) in DiskImage.denibblize(nibbles[track], track: track) {
                     let offset = track * DiskImage.trackSize + Int(order.imageSector[physical]) * DiskImage.sectorSize
@@ -206,6 +206,31 @@ public nonisolated struct DiskImage {
             }
             return sectorData
         }
+    }
+
+    /// The disk's sectors as they are now, with what was written, and
+    /// their order (`fileData` without saving): a `.dsk`'s in its own, a
+    /// `.nib`'s or a `.woz`'s decoded from its tracks in DOS 3.3's (a
+    /// sector that can't be read is zeros).  For `AppleDisk(_:)`.
+    func currentSectors() -> (data: [UInt8], format: Format) {
+        let decoded: Set<Int>, format: Format
+        var data: [UInt8]
+        switch self.format {
+        case .dos, .prodos:
+            (data, format, decoded) = (sectorData, self.format, dirtyTracks)
+        case .nib, .woz:
+            data = [UInt8](repeating: 0, count: DiskImage.sectorImageSize)
+            (format, decoded) = (.dos, Set(0 ..< DiskImage.tracks))
+        }
+        let order = SectorOrder(format)
+        for track in decoded.sorted() where track < DiskImage.tracks {
+            guard let index = self.format == .dos || self.format == .prodos ? track : trackMap[4 * track] else { continue }
+            for (physical, bytes) in DiskImage.denibblize(nibbles[index], track: track) {
+                let offset = track * DiskImage.trackSize + Int(order.imageSector[physical]) * DiskImage.sectorSize
+                data.replaceSubrange(offset ..< offset + DiskImage.sectorSize, with: bytes)
+            }
+        }
+        return (data, format)
     }
 
     // MARK: 6-and-2 encoding
@@ -394,6 +419,17 @@ nonisolated struct SectorOrder {
     /// ProDOS order (.po): file sectors 2k, 2k+1 = block k of the track.
     static let prodos = SectorOrder(imageSector: [0x0, 0x8, 0x1, 0x9, 0x2, 0xA, 0x3, 0xB, 0x4, 0xC, 0x5, 0xD, 0x6, 0xE, 0x7, 0xF])
 
+    /// DOS 3.3's logical sector → physical sector.
+    static let dosToPhysical = (0 ..< 16).map { s in dos.imageSector.firstIndex(of: UInt8(s))! }
+    /// ProDOS's sector (2k, 2k+1: block k of a track) → physical sector.
+    static let prodosToPhysical = [0x0, 0x2, 0x4, 0x6, 0x8, 0xA, 0xC, 0xE, 0x1, 0x3, 0x5, 0x7, 0x9, 0xB, 0xD, 0xF]
+
+    /// The order of a 140K image named with `ext`: `.po` ProDOS, `.do`
+    /// DOS, any other (`.dsk`) as `detect` finds it.
+    static func detect(_ data: [UInt8], extension ext: String) -> DiskImage.Format {
+        ext == "po" ? .prodos : ext == "do" ? .dos : detect(data)
+    }
+
     /// The order of a `.dsk`: ProDOS when its block 2 is a ProDOS volume
     /// directory read in ProDOS order and isn't in DOS order, and it has no
     /// DOS 3.3 VTOC; DOS otherwise (Docs/DiskII.md).
@@ -417,8 +453,6 @@ nonisolated struct SectorOrder {
     /// of a track is physical sectors (2k, 2k+1) under the ProDOS skew.
     static func block(_ d: [UInt8], _ block: Int, order: SectorOrder) -> [UInt8] {
         let track = block / 8, k = block % 8
-        // physical sectors of ProDOS's sectors 2k and 2k+1
-        let prodosToPhysical = [0x0, 0x2, 0x4, 0x6, 0x8, 0xA, 0xC, 0xE, 0x1, 0x3, 0x5, 0x7, 0x9, 0xB, 0xD, 0xF]
         return [2 * k, 2 * k + 1].flatMap { s -> [UInt8] in
             let offset = track * DiskImage.trackSize + Int(order.imageSector[prodosToPhysical[s]]) * DiskImage.sectorSize
             return Array(d[offset ..< offset + DiskImage.sectorSize])
@@ -428,7 +462,18 @@ nonisolated struct SectorOrder {
     /// A ProDOS volume directory key block: no previous block, storage type
     /// $F with a name, entries of $27 bytes, $0D a block.
     static func isVolumeDirectory(_ d: [UInt8], block n: Int, order: SectorOrder) -> Bool {
-        let b = block(d, n, order: order)
-        return b[0] == 0 && b[1] == 0 && b[4] >> 4 == 0xF && b[4] & 0xF > 0 && b[0x23] == 0x27 && b[0x24] == 0x0D
+        isVolumeDirectory(block(d, n, order: order))
+    }
+
+    /// `b` (512 bytes) is a ProDOS volume directory's key block.
+    static func isVolumeDirectory(_ b: [UInt8]) -> Bool {
+        b[0] == 0 && b[1] == 0 && b[4] >> 4 == 0xF && b[4] & 0xF > 0 && b[0x23] == 0x27 && b[0x24] == 0x0D
+    }
+}
+
+nonisolated extension SectorOrder {
+    /// ProDOS's for `.prodos`, DOS's for the others.
+    init(_ format: DiskImage.Format) {
+        self = format == .prodos ? .prodos : .dos
     }
 }

@@ -64,7 +64,7 @@ public nonisolated final class MouseCard: PeripheralCard, Codable {
     public private(set) var x = 0, y = 0
     /// The bounds CLAMPMOUSE set: 0-1023 each way as the card starts.
     public private(set) var clamp = (x: 0 ... 1023, y: 0 ... 1023)
-    public private(set) var mode: UInt8 = 0
+    @exclusivity(unchecked) public private(set) var mode: UInt8 = 0
     /// The button is down.
     public private(set) var button = false
     /// A program's own way with the button: bit 7 only at the first read
@@ -78,9 +78,9 @@ public nonisolated final class MouseCard: PeripheralCard, Codable {
     /// The mouse moved since the last read.
     private var moved = false
     /// The interrupts waiting for SERVEMOUSE (status bits 1-3).
-    private var pending: UInt8 = 0
+    @exclusivity(unchecked) private var pending: UInt8 = 0
     /// How many vertical blanks have begun (`serve`).
-    var verticalBlanks: UInt64 = 0
+    @exclusivity(unchecked) var verticalBlanks: UInt64 = 0
 
     override public init() {}
 

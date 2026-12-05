@@ -4,13 +4,16 @@ import MOS6502
 /// A card in a slot of an `Apple2Machine` (`Apple2Machine.slots`): the
 /// language card in slot 0 (`LanguageCard`), the Disk II in slot 6
 /// (`DiskII`), the mouse card in slot 4 (`MouseCard`), the ThunderClock in
-/// slot 5 (`ThunderClockCard`) and the hard disk controller in slot 7
-/// (`HardDiskCard`) while they are in, and a host's own cards
+/// slot 5 (`ThunderClockCard`), the hard disk controller in slot 7
+/// (`HardDiskCard`) and the Mockingboard in the first free of 4, 5 and 2
+/// (`MockingboardCard`) while they are in, and a host's own cards
 /// (`Apple2Machine.insert`).  A card is a subclass; what the machine asks
 /// of it (all optional):
 ///
 /// * `romPage`: the 256 bytes at $Cn00-$CnFF (slots 1-7), seen while
 ///   `romShown`; `expansionROM`, its 2K at $C800-$CFFF;
+/// * `hasPageRegisters`, `pageAccess`: registers at $Cn00-$CnFF in place
+///   of a ROM page (the Mockingboard's VIAs);
 /// * `access`: its 16 switches at $C080 + slot × 16 ($C0n0-$C0nF, n =
 ///   slot + 8);
 /// * `firmwareEntries`, `runFirmware`: firmware the machine runs in Swift
@@ -34,11 +37,12 @@ import MOS6502
 open nonisolated class PeripheralCard {
     public init() {}
 
-    /// Its slot (0-7), for good: the machine's cards' own, a host's as it
-    /// goes in (`Apple2Machine.insert`).
+    /// Its slot (0-7): the machine's cards' own, a host's as it goes in
+    /// (`Apple2Machine.insert`); the Mockingboard's, the first of its slots
+    /// the others leave free.
     public internal(set) var slot = 0
     /// It is in its slot (`Apple2Machine.plug`).
-    public internal(set) var isPlugged = false
+    @exclusivity(unchecked) public internal(set) var isPlugged = false
 
     /// What it is, for a host's menu: "Disk II".
     open var name: String { "Card" }
@@ -66,6 +70,15 @@ open nonisolated class PeripheralCard {
     /// Switch `n` (0-15, $C080 + slot × 16 + n) read, or written with
     /// `value`, at CPU cycle `cycles`; the byte read (a write's is dropped).
     open func access(_ n: Int, write: Bool, value: UInt8, cycles: UInt64) -> UInt8 { 0 }
+
+    /// Its $Cn00-$CnFF are registers (`pageAccess`), not a ROM page: the
+    /// Mockingboard's VIAs.
+    open var hasPageRegisters: Bool { false }
+
+    /// $Cn00 + `offset` (0-255) read, or written with `value`, by the
+    /// instruction that started at CPU cycle `cycles` (while
+    /// `hasPageRegisters`); the byte read.
+    open func pageAccess(_ offset: Int, write: Bool, value: UInt8, cycles: UInt64) -> UInt8 { 0 }
 
     /// The addresses (in its ROM page) where the machine runs the card's
     /// firmware (`runFirmware`) instead of the code there.

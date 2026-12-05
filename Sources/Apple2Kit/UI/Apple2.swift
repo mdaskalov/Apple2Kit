@@ -31,15 +31,18 @@ public final class Apple2 {
         public var a: UInt8 = 0, x: UInt8 = 0, y: UInt8 = 0, sp: UInt8 = 0xFF, p: UInt8 = 0
     }
 
-    /// What a menu shows of a card (`cards`).
-    public struct CardStatus: Identifiable, Equatable, Sendable {
-        /// `PeripheralCard.id`: its key in `pluggedCards`.
-        public var id: String
-        public var name: String
+    /// What a menu shows of a slot (`slots`).
+    public struct SlotStatus: Identifiable, Equatable, Sendable {
+        /// 1-7.
         public var slot: Int
-        public var plugged: Bool
-        /// It can be taken out (not the //e's language card).
-        public var removable: Bool
+        public var id: Int { slot }
+        /// The machine's card in it; nil: empty, or a host's card (`hostCard`).
+        public var kind: CardKind?
+        /// The host's card in it (`Apple2Machine.insert`), its name: the slot is the host's.
+        public var hostCard: String?
+        /// The kinds that can go in (`Apple2Machine.canPut`), in `CardKind`'s
+        /// order: a menu greys out the others.
+        public var choices: [CardKind]
     }
 
     /// What a status bar shows of a hard disk drive (`hardDisks`).
@@ -94,39 +97,50 @@ public final class Apple2 {
     public static let defaultVolume = 0.5
     /// Run as fast as it goes while a disk drive's motor is on.
     public var fastDisk = true
-    /// The machine's cards, plugged in or not (`Apple2Machine.cards`), for
-    /// a menu of switches (`plug`); refreshed as they change.
-    public private(set) var cards: [CardStatus] = []
-    /// By card (`PeripheralCard.id`): plugged in or not, as chosen – kept
-    /// when the model changes (the //e keeps its language card whatever it
-    /// says), and what a host keeps for its next launch.  A card it doesn't
-    /// name stays as it is (the language card and the Disk II in, the
-    /// others out, at first).  Programs look for cards as they start: plug
-    /// before booting (or restart).
-    public var pluggedCards: [String: Bool] = [:] {
-        didSet { plugCards() }
+    /// What a menu shows of each slot, 1-7 (`put`), refreshed as the cards change.
+    public private(set) var slots: [SlotStatus] = []
+    /// The machine's cards by slot (1-7, `CardKind`), as chosen – kept when
+    /// the model changes, and what a host keeps for its next launch.  A slot
+    /// it doesn't name is empty; a card that can't go where it says stays
+    /// out (`Apple2Machine.canPut`).  At first the Disk II in slot 6.
+    /// Programs look for cards as they start: put them in before booting (or
+    /// restart).
+    public var cardSlots: [Int: CardKind] {
+        get { layout }
+        set { arrange(newValue) }
     }
-    /// A mouse card in slot 4 (`MouseCard`, `pluggedCards`).  `Apple2View`
+    /// The machine's cards by slot as they are (`cardSlots`).
+    private var layout: [Int: CardKind] = [:]
+    /// A mouse card in slot 4 (`MouseCard`, `cardSlots`).  `Apple2View`
     /// moves it with the host's mouse, trackpad or touches (`moveMouse`,
     /// `mouseButton`).
     public var mouse: Bool {
-        get { isPlugged(machine.mouse) }
-        set { pluggedCards[machine.mouse.id] = newValue }
+        get { layout.values.contains(.mouse) }
+        set { switchCard(.mouse, newValue) }
     }
     /// A hard disk controller with two drives in slot 7 (`HardDiskCard`,
-    /// `pluggedCards`), with its images (`attachHardDisk`).  The autostart
+    /// `cardSlots`), with its images (`attachHardDisk`).  The autostart
     /// ROM boots drive 1's image first, else the floppy as ever; ProDOS
-    /// finds both drives (slot 7, drives 1 and 2).
+    /// finds both drives (slot 7, drives 1 and 2).  Pulled out, its images
+    /// are detached (`detachHardDisk`).
     public var hardDisk: Bool {
-        get { isPlugged(machine.hardDisk) }
-        set { pluggedCards[machine.hardDisk.id] = newValue }
+        get { layout.values.contains(.hardDisk) }
+        set { switchCard(.hardDisk, newValue) }
     }
-    /// A ThunderClock Plus in slot 5 (`ThunderClockCard`, `pluggedCards`),
-    /// with its ROM (`ThunderClockPlus.rom`; without it, never): ProDOS dates
-    /// its files by it.
+    /// A ThunderClock Plus (`ThunderClockCard`, `cardSlots`; switched on: in
+    /// slot 5), with its ROM (`ThunderClockPlus.rom`; without it, never):
+    /// ProDOS dates its files by it.
     public var thunderClock: Bool {
-        get { isPlugged(machine.thunderClock) }
-        set { pluggedCards[machine.thunderClock.id] = newValue }
+        get { layout.values.contains(.thunderClock) }
+        set { switchCard(.thunderClock, newValue) }
+    }
+    /// A Mockingboard (`MockingboardCard`, `cardSlots`; switched on: in slot
+    /// 4, or 5 with the mouse card in, or 2 with the ThunderClock in as
+    /// well; off: both out).  Its two sound chips play in stereo with the
+    /// speaker (`sound`, `volume`), a second card's with them.
+    public var mockingboard: Bool {
+        get { layout.values.contains(.mockingboard) }
+        set { switchCard(.mockingboard, newValue) }
     }
     /// A No-Slot Clock under the ROM (`NoSlotClock`), kept when the model
     /// changes.  A program finds it with its own driver (`NS.CLOCK.SYSTEM`
@@ -134,18 +148,29 @@ public final class Apple2 {
     public var noSlotClock = false {
         didSet { machine.noSlotClockEnabled = noSlotClock }
     }
-    /// The Disk II card in slot 6 (`DiskII`, `pluggedCards`).  Out, nothing
-    /// boots from it and its drives are dark; their disks stay in.
+    /// The Disk II card (`DiskII`, `cardSlots`; switched on: in slot 6).
+    /// Pulled out, its disks come out with it (`eject`).
     public var diskII: Bool {
-        get { isPlugged(machine.disk) }
-        set { pluggedCards[machine.disk.id] = newValue }
+        get { layout.values.contains(.diskII) }
+        set { switchCard(.diskII, newValue) }
     }
-    /// The language card in slot 0 of the ][ and ][+ (`LanguageCard`,
-    /// `pluggedCards`); the //e has its own, whatever this says.  Out: a
-    /// 48K machine, as ProDOS won't run on.
-    public var languageCard: Bool {
-        get { isPlugged(machine.languageCard) }
-        set { pluggedCards[machine.languageCard.id] = newValue }
+    /// The language card in slot 0 of the ][ and ][+ (`LanguageCard`), as
+    /// chosen – kept when the model changes; the //e has its own, whatever
+    /// this says (`languageCardRemovable`).  Out: a 48K machine, as ProDOS
+    /// won't run on.
+    public var languageCard = true {
+        didSet { machine.languageCardEnabled = languageCard }
+    }
+    /// The language card can be taken out: not the //e's, built in (nor a
+    /// machine's without ROM, its RAM in the ROM's place).
+    public var languageCardRemovable: Bool { machine.canUnplug(machine.languageCard) }
+    /// The //e's extended 80-column card in the aux slot
+    /// (`Apple2Machine.auxCardEnabled`), as chosen – kept when the model
+    /// changes; the ][ and ][+ have no aux slot, whatever this says.  Out: a
+    /// 64K //e, 40 columns only.  Programs look for it as they start: switch
+    /// before booting (or restart).
+    public var auxCard = true {
+        didSet { machine.auxCardEnabled = auxCard }
     }
     /// The hard disk drives (`HardDiskCard.drives`), refreshed with the status.
     public private(set) var hardDisks = [HardDiskStatus](repeating: HardDiskStatus(), count: HardDiskCard.drives)
@@ -220,36 +245,65 @@ public final class Apple2 {
         soundPlayer.volume = Float(Self.defaultVolume)
         do {
             machine = try ROMs.machine(model, roms: roms)
-            machine.clicks = []
+            Self.recordSound(machine)
         } catch {
             fatalError("\(error.localizedDescription)")
         }
-        plugCards()
+        refreshCards()
     }
 
     // MARK: the cards
 
-    /// Plugs the card `id` (`CardStatus.id`) in or takes it out (`pluggedCards`).
-    public func plug(_ id: String, _ on: Bool) {
-        pluggedCards[id] = on
+    /// Puts a card of `kind` in `slot` (1-7), or (nil) empties it
+    /// (`Apple2Machine.put`): one of a kind the machine has one of moves
+    /// there.  Where it can't go (not one of the slot's `choices`), nothing
+    /// changes.  `cardSlots` follows.
+    public func put(_ kind: CardKind?, inSlot slot: Int) {
+        machine.put(kind, inSlot: slot)
+        refreshCards()
     }
 
-    /// `card` is plugged in, as chosen or (not chosen) as it is.
-    private func isPlugged(_ card: PeripheralCard) -> Bool {
-        pluggedCards[card.id] ?? card.isPlugged
+    /// The switches (`mouse`, …): `kind` in its usual slot, or every one of it out.
+    private func switchCard(_ kind: CardKind, _ on: Bool) {
+        machine.put(kind, on: on)
+        refreshCards()
     }
 
-    /// The machine's cards plugged in or out as `pluggedCards` says (`card`
-    /// nil: as they are), `cards` refreshed.
-    private func plugCards(as current: [String: Bool] = [:]) {
-        for card in machine.cards {
-            if let on = pluggedCards[card.id] ?? current[card.id] { machine.plug(card, on) }
+    /// The machine's cards as `wanted` has them (`cardSlots`): out of the
+    /// slots that differ first, then in, slot by slot.
+    private func arrange(_ wanted: [Int: CardKind]) {
+        let kinds = machine.slotKinds
+        for slot in 1 ... 7 where wanted[slot] != kinds[slot] { machine.put(nil, inSlot: slot) }
+        for (slot, kind) in wanted.sorted(by: { $0.key < $1.key }) where (1 ... 7).contains(slot) {
+            machine.put(kind, inSlot: slot)
         }
+        refreshCards()
+    }
+
+    /// `cardSlots` and `slots` as the machine's cards are.  The Disk II
+    /// pulled out, its disks come out (`eject`); the hard disk controller,
+    /// its images are detached (`detachHardDisk`).
+    private func refreshCards() {
         if !machine.mouseEnabled { mouseRemainder = (0, 0) }
-        let list = machine.cards.map {
-            CardStatus(id: $0.id, name: $0.name, slot: $0.slot, plugged: $0.isPlugged, removable: machine.canUnplug($0))
+        let kinds = machine.slotKinds
+        var current: [Int: CardKind] = [:]
+        for slot in 1 ... 7 { current[slot] = kinds[slot] }
+        let pulled = Set(layout.values).subtracting(current.values)
+        if current != layout { layout = current }
+        if pulled.contains(.diskII) {
+            for drive in 0 ..< 2 where machine.disk.drives[drive].image != nil { eject(drive: drive) }
         }
-        if list != cards { cards = list }
+        if pulled.contains(.hardDisk) {
+            for drive in 0 ..< HardDiskCard.drives where machine.hardDisk.images[drive] != nil {
+                detachHardDisk(drive: drive)
+            }
+        }
+        let list = (1 ... 7).map { slot in
+            SlotStatus(slot: slot, kind: kinds[slot],
+                       hostCard: machine.slots[slot].flatMap { machine.kind(of: $0) == nil ? $0.name : nil },
+                       choices: CardKind.allCases.filter { machine.canPut($0, inSlot: slot) })
+        }
+        if list != slots { slots = list }
     }
 
     // MARK: running
@@ -268,7 +322,7 @@ public final class Apple2 {
             // what ran, the last instruction's overrun too: else the machine,
             // and its sound, gain on the clock
             owed -= Double(machine.cpu.cycles &- start)
-            soundPlayer.play(machine.takeClicks(), upTo: machine.cpu.cycles, quiet: paused, muted: !sound)
+            playSound(quiet: false)
             if fastDisk { runAhead() }
         }
         frameCount += 1
@@ -294,10 +348,28 @@ public final class Apple2 {
         let deadline = mediaTime() + 0.012
         while !paused, !machine.keyboard.anyKeyDown, machine.disk.motorOn(at: machine.cpu.cycles),
               mediaTime() < deadline {
-            if sound, machine.clicks?.isEmpty == false { return }
+            if sound, machine.clicks?.isEmpty == false || machine.hasPSGWrites { return }
             run(Apple2Machine.cyclesPerFrame)
         }
-        if !sound { _ = machine.takeClicks() }
+        if !sound {
+            _ = machine.takeClicks()
+            _ = machine.takePSGWrites()
+        }
+    }
+
+    /// The speaker's clicks and the Mockingboard's writes so far played (or,
+    /// muted, dropped) up to where the machine is; `quiet`: the sound ends
+    /// there (paused).
+    private func playSound(quiet: Bool) {
+        let now = machine.cpu.cycles
+        soundPlayer.play(machine.takeClicks(), upTo: now, quiet: quiet, muted: !sound)
+        soundPlayer.playMockingboard(machine.takePSGWrites(), upTo: now, quiet: quiet, muted: !sound)
+    }
+
+    /// `machine` keeps its speaker's clicks and its Mockingboards' writes for the sound.
+    private static func recordSound(_ machine: Apple2Machine) {
+        machine.clicks = []
+        machine.recordsPSGWrites = true
     }
 
     private func run(_ cycles: Int) {
@@ -364,12 +436,19 @@ public final class Apple2 {
         resume()
     }
 
+    /// RESET into the monitor (`*`), whatever the reset vector says
+    /// (`Apple2Machine.resetToMonitor`).
+    public func resetToMonitor() {
+        machine.resetToMonitor()
+        resume()
+    }
+
     public func togglePause() {
         if paused {
             resume()
         } else {
             paused = true
-            soundPlayer.play(machine.takeClicks(), upTo: machine.cpu.cycles, quiet: true, muted: !sound)
+            playSound(quiet: true)
             refreshStatus(at: mediaTime())
         }
     }
@@ -377,6 +456,8 @@ public final class Apple2 {
     private func resume() {
         soundPlayer.stop()
         _ = machine.takeClicks()
+        _ = machine.takePSGWrites()
+        soundPlayer.resetMockingboard(registers: machine.mockingboards.flatMap { $0.psgs.map(\.registers) })
         paused = false
         message = nil
         lastFrame = nil
@@ -401,8 +482,7 @@ public final class Apple2 {
     private func switchModel() {
         do {
             let new = try ROMs.machine(model, roms: roms)
-            new.clicks = []
-            let current = Dictionary(machine.cards.map { ($0.id, $0.isPlugged) }, uniquingKeysWith: { a, _ in a })
+            Self.recordSound(new)
             flushHardDisk()
             for drive in 0 ..< HardDiskCard.drives { new.attachHardDisk(machine.hardDisk.images[drive], drive: drive) }
             for i in 0 ..< 2 {
@@ -413,7 +493,9 @@ public final class Apple2 {
             }
             new.noSlotClockEnabled = noSlotClock
             machine = new
-            plugCards(as: current)
+            machine.languageCardEnabled = languageCard
+            machine.auxCardEnabled = auxCard
+            arrange(layout)
             resume()
         } catch {
             message = error.localizedDescription
@@ -422,15 +504,23 @@ public final class Apple2 {
 
     // MARK: keyboard and buttons
 
+    /// The host's look at each key typed on the screen (a hardware
+    /// keyboard's, the on-screen one's, as `press` and `keyDown` get it)
+    /// before the Apple has it: true, the host took it – the Apple never
+    /// sees it (its key up is nothing then).  Not what `type` types.
+    @ObservationIgnored public var keyFilter: ((_ ascii: UInt8) -> Bool)?
+
     /// A key typed: its ASCII code (0-127), as a key pressed and let go
     /// at once (the on-screen keyboard's).
     public func press(_ ascii: UInt8) {
+        if keyFilter?(ascii) == true { return }
         machine.press(ascii)
     }
 
     /// Key `id` (the host's number for it) down, typing `ascii` (0-127),
     /// until `keyUp`: it repeats on the //e (`Keyboard`).
     public func keyDown(_ ascii: UInt8, id: Int) {
+        if keyFilter?(ascii) == true { return }
         machine.keyDown(ascii, id: id)
     }
 
@@ -714,7 +804,7 @@ public final class Apple2 {
 
     /// Loads the binary file at `url` (as `Data/dsk.py extract` writes one:
     /// the bytes alone) at `address`, or at the address its name carries
-    /// (`NAME#06XXXX`, `loadAddress(in:)`), else $0800.  See `load(_:at:run:)`.
+    /// (`NAME#TTXXXX`, `loadAddress(in:)`), else $0800.  See `load(_:at:run:)`.
     public func load(_ url: URL, at address: UInt16? = nil, run: Bool = true) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -757,10 +847,11 @@ public final class Apple2 {
         refreshStatus(at: mediaTime())
     }
 
-    /// The load address in a file's name: `#06XXXX` (a binary file and its
-    /// address, as CiderPress names them), e.g. `GAME#064000.bin`.
+    /// The load address in a file's name: the XXXX of `#TTXXXX` (a file's
+    /// type and aux type, as CiderPress names them; whatever the type), e.g.
+    /// `GAME#064000.bin`, `PROG#FF2000.bin`.
     public static func loadAddress(in name: String) -> UInt16? {
-        guard let range = name.range(of: "#06[0-9A-Fa-f]{4}", options: .regularExpression) else { return nil }
+        guard let range = name.range(of: "#[0-9A-Fa-f]{6}", options: .regularExpression) else { return nil }
         return UInt16(name[range].dropFirst(3), radix: 16)
     }
 
@@ -798,16 +889,16 @@ public final class Apple2 {
             for drive in 0 ..< HardDiskCard.drives {
                 restored.attachHardDisk(machine.hardDisk.images[drive], drive: drive)
             }
-            restored.clicks = []
+            Self.recordSound(restored)
             machine = restored
             model = saved           // the machine's already: no switch
         }
         // the disks in the drives now are those of the state, not of the files
         for i in 0 ..< 2 { releaseDiskFile(i) }
         // the cards as the state has them (the //e's language card isn't a choice)
-        var plugged = pluggedCards
-        for card in machine.cards where machine.canUnplug(card) { plugged[card.id] = card.isPlugged }
-        pluggedCards = plugged
+        if languageCardRemovable { languageCard = machine.languageCardEnabled }
+        if model.isIIe { auxCard = machine.auxCardEnabled }
+        refreshCards()
         noSlotClock = machine.noSlotClockEnabled
         resume()
         refreshStatus(at: mediaTime())

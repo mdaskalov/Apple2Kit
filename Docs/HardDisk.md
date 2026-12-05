@@ -6,7 +6,7 @@ of up to 65,535 blocks of 512 bytes each (32 MB, ProDOS's largest volume)
 `HardDiskImage.swift`). Like the mouse card it is one of the machine's cards
 (`PeripheralCard`, Hardware.md *Cards*), in while
 `Apple2Machine.hardDiskEnabled` (else the slot is empty; its images stay
-attached), and like the mouse card it has no 6502 firmware and no I/O switches:
+attached – `Apple2` detaches them as the card comes out), and like the mouse card it has no 6502 firmware and no I/O switches:
 its ROM page has what the slot scan and ProDOS look for, and the machine runs
 its boot and its driver in Swift where the CPU gets there (a trap of the
 CPU's, before the hooks). A read or a write of a block takes no time.

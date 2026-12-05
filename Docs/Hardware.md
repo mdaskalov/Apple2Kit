@@ -3,10 +3,11 @@
 An Apple ][ or ][+ with 48K of RAM, a 16K language card in slot 0 and a
 Disk II controller in slot 6; or a //e (unenhanced or enhanced) with 128K:
 64K and an extended 80‑column card (*The //e*, below); a mouse card (slot
-4, *Mouse*, below), a ThunderClock Plus (slot 5, *Clocks*, below) and a
-hard disk controller with two drives (slot 7, HardDisk.md) to plug in, a
+4, *Mouse*, below), a ThunderClock Plus (*Clocks*, below), a
+hard disk controller with two drives (slot 7, HardDisk.md) and two
+Mockingboards (*Mockingboard*, below) to put in, a
 No‑Slot Clock under the ROM to switch on (*Clocks*), the language card and
-the Disk II to take out (*Cards*, below). Code: `Sources/Apple2Kit/Emulator/Apple2Machine.swift`,
+the Disk II to take out or move (*Cards*, below). Code: `Sources/Apple2Kit/Emulator/Apple2Machine.swift`,
 the cards in `Sources/Apple2Kit/Peripheral/`.
 
 ## Memory map
@@ -17,7 +18,7 @@ the cards in `Sources/Apple2Kit/Peripheral/`.
 | $0400‑$07FF / $0800‑$0BFF | text and lo‑res page 1 / 2 | (RAM) |
 | $2000‑$3FFF / $4000‑$5FFF | hi‑res page 1 / 2 | (RAM) |
 | $C000‑$C0FF | soft switches, slot I/O | `io` |
-| $C100‑$C7FF | slot ROMs: $C600 (Disk II boot ROM) and the cards' (`insert`, their page in `cpu.mem`), the rest reads 0 | `read` |
+| $C100‑$C7FF | slot ROMs: $C600 (Disk II boot ROM) and the cards' (`insert`, their page in `cpu.mem`), the rest reads 0; the Mockingboard's VIAs in place of a ROM (`PeripheralCard.pageAccess`) | `read`/`write` |
 | $C800‑$CFFF | slots' shared ROM: the expansion ROM (`PeripheralCard.expansionROM`, the ThunderClock's) of the card whose $Cn00‑$CnFF was read or written last, until $CFFF is; else 0 | `read` |
 | $D000‑$FFFF | ROM (12K), or the language card's RAM | `read`/`write`, `LanguageCard`; RAM read and written: `cpu.mem` |
 
@@ -105,26 +106,48 @@ trapped addresses in its ROM page (`firmwareEntries`, `runFirmware`: the
 mouse card's routines, the hard disk's boot and driver), a 2K expansion
 ROM at $C800 (`expansionROM`: the ThunderClock's; in from an access to
 $Cn00‑$CnFF until one to $CFFF, as each card switches its own), an IRQ line
-asked before each instruction (`isServed`, `serve`: the mouse card's),
+asked before each instruction (`isServed`, `serve`: the mouse card's,
+the Mockingboard's), registers at $Cn00‑$CnFF in place of a ROM page
+(`hasPageRegisters`, `pageAccess`: the Mockingboard's),
 power‑on and RESET, and a `copy` for `Apple2Machine.copy`.
 
-| Slot | Card | At first | Out |
-|---|---|---|---|
-| 0 | `LanguageCard` | in | the ][/][+ only (the //e's is built in, a machine without ROM keeps it): 48K, the ROM at $D000‑$FFFF, $C080‑$C08F nothing – ProDOS says *REQUIRES 64K* |
-| 4 | `MouseCard` | out | |
-| 5 | `ThunderClockCard` | out | only with `ThunderClockPlus.rom` (else not among the cards) |
-| 6 | `DiskII` | in | nothing boots from slot 6, its switches read 0; the disks stay in the drives |
-| 7 | `HardDiskCard` | out | its images stay attached |
-| 1‑3 | a host's (`insert(_:slot:)`) | in | |
+| Kind (`CardKind`) | Card | How many | Slots | Usual slot (the switch) | At first | Out |
+|---|---|---|---|---|---|---|
+| – | `LanguageCard` | 1 | 0 | 0 (`languageCardEnabled`) | in | the ][/][+ only (the //e's is built in, a machine without ROM keeps it): 48K, the ROM at $D000‑$FFFF, $C080‑$C08F nothing – ProDOS says *REQUIRES 64K* |
+| `diskII` | `DiskII` | 1 | 1‑7 | 6 (`diskIIEnabled`) | in | nothing boots from it, its switches read 0; the disks stay in the drives (`Apple2` ejects them) |
+| `hardDisk` | `HardDiskCard` | 1 | 7 | 7 (`hardDiskEnabled`) | out | its images stay attached (`Apple2` detaches them) |
+| `mouse` | `MouseCard` | 1 | 4 | 4 (`mouseEnabled`) | out | |
+| `thunderClock` | `ThunderClockCard` | 1 | 1‑7 | 5 (`thunderClockEnabled`) | out | only with `ThunderClockPlus.rom` (else not among the cards) |
+| `mockingboard` | `MockingboardCard` | 2 | 1‑7 | the first free of 4, 5, 2 (`mockingboardEnabled`) | out | |
+| – | a host's (`insert(_:slot:)`) | | 1‑7 | | in | the machine's card in its slot comes out, and none goes in |
+
+The mouse card's and the hard disk's firmware is written for their slot
+(the mouse's screen holes, the hard disk's unit number), so they go there
+only. On the //e, slot 3's ROM page is the internal 80‑column firmware's
+unless a program sets SLOTC3ROM.
+
+`put(_:inSlot:)` puts a card of a kind in a slot (nil: empties it), the
+card there out; one of a kind the machine has one of moves from its slot.
+`canPut(_:inSlot:)` says whether it can go: one of its slots, no host's
+card there, and one left of the kind (a third Mockingboard can't) – a
+menu greys out the rest. `slotKinds` has the kind in each slot. The
+switches (`mouseEnabled`, …) put one in its usual slot, or all of the
+kind out; a Mockingboard in their way moves on to the first free of 4, 5,
+2 (as it did when that was its only rule).
 
 `Apple2Machine.cards` lists them all, plugged in or not (`isPlugged`,
-each with its `slot`, `name` and `id`); `plug(_:_:)` puts one in or takes
-it out (`canUnplug`), and `slots` has the ones in. The machine's own start
-afresh as they go in or out (the language card's RAM cleared), a host's
-goes as it is. `mouseEnabled`, `thunderClockEnabled`, `hardDiskEnabled`,
-`diskIIEnabled` and `languageCardEnabled` are the same switches by name. The state keeps which
-are in. `Apple2` has them for a menu: `cards` (`CardStatus`) and
-`pluggedCards` (by `id`, kept across a model switch), `plug(_:_:)`.
+each with its `slot` – out, the last it was in – `name` and `kind(of:)`);
+`plug(_:_:)` puts one in its `slot` or takes it out (`canUnplug`), and
+`slots` has the ones in. The machine's own start afresh as they go in or
+out (the language card's RAM cleared), a host's goes as it is. The state
+keeps which are in, and where. `Apple2` has them for a menu: `slots`
+(`SlotStatus`: the kind in each of 1‑7, a host's card, the `choices`),
+`put(_:inSlot:)`, `cardSlots` (the layout, kept across a model switch: a
+host keeps it for its next launch) and `languageCard`. As the Disk II
+comes out of the machine (not just moves to another slot), `Apple2` ejects
+its disks, and as the hard disk controller does, it detaches its images –
+what was written put in their files first, as `eject` and
+`detachHardDisk` do.
 
 The Disk II's switches go to it straight, and the language card's flags
 are kept in the machine (`cardReadsRAM`, `cardWritesRAM`): code reading
@@ -307,6 +330,88 @@ look for the card as they start: put it in, then boot.
 set) before each instruction: a host running the CPU itself steps there,
 not `cpu.step`. A call takes no time.
 
+## Mockingboard
+
+`MockingboardCard` (Peripheral/MockingboardCard.swift), a Mockingboard C
+without its speech chip (an SSI‑263): two 6522 VIAs, each driving an
+AY‑3‑8913 sound chip – the first the left channel, the second the right.
+After AppleWin (`Mockingboard.cpp`, `6522.cpp`).
+
+**Two cards** (`mockingboards`), each in any of slots 1‑7 it is put in
+(`put(.mockingboard, inSlot:)`): 12 voices, as Ultima V plays at most.
+The switch (`mockingboardEnabled`, `Apple2.mockingboard`) puts the first
+in the first free one of 4, 5 and 2: 4, where programs look first (most
+scan all slots for it); 5 while the mouse card is in 4 (mouse programs
+expect it there only); 2 while the ThunderClock is in 5 as well. None
+free, it stays out; off, both come out. Programs find a card by its timer
+(two reads of $Cn04 differ); Ultima V doesn't look, it is told the slots
+(Data/README.md, `ultima5music.py`).
+
+**Registers.** It has no ROM: $Cn00‑$Cn7F are the first VIA's 16
+registers, $Cn80‑$CnFF the second's (repeated every 16 bytes). A read or
+write there is timed at the instruction's 4th cycle, where an absolute
+LDA/STA makes it (the CPU doesn't say which cycle; detection code compares
+two reads of the same kind, so their difference is exact).
+
+| Reg | | |
+|---|---|---|
+| 0 / 1 (F) | ORB / ORA | the ports: port A the sound chip's data bus, port B bits 0‑2 its BC1, BDIR, /RESET; inputs read high |
+| 2 / 3 | DDRB / DDRA | the pins driven (1) |
+| 4 / 5 | T1C‑L / T1C‑H | timer 1: read, its counter (L clears its flag); written, the latch, H then starts it |
+| 6 / 7 | T1L‑L / T1L‑H | timer 1's latch (H clears its flag) |
+| 8 / 9 | T2C‑L / T2C‑H | timer 2: read, its counter (L clears its flag); written, L the latch, H starts it |
+| B | ACR | bit 6: timer 1 free‑running (else one‑shot) |
+| D | IFR | the flags (bit 6 timer 1, 5 timer 2); bit 7 any enabled; writing 1s clears them |
+| E | IER | bit 7 set: enable the bits given, else disable them; reads with bit 7 set |
+
+The timers count at the CPU's clock, worked out from the cycle they were
+last at rather than ticked. Timer 1 counts down from its latch to $FFFF (it
+flags there) and reloads: every latch + 2 cycles. Free‑running it flags
+each time, one‑shot only the first. Timer 2 flags once, then counts on from
+$FFFF. At power‑on timer 1's latch is $FFFF (as in AppleWin: detection code
+times it). A VIA holds the IRQ line while an enabled flag is set; the card
+is served before each instruction, and only works the timers out at the
+cycle the next enabled one times out.
+
+**The sound chips.** With /RESET low a chip clears its registers. Else BDIR
+BC1 (BC2 tied high) say what it does with port A, from inactive (00) only:
+11 latch a register's number (0‑15), 10 write it, 01 read it (port A's
+inputs then read it), 00 back to inactive. A program writes a register as
+`ORA ← n; ORB ← 7; ORB ← 4; ORA ← value; ORB ← 6; ORB ← 4`
+(`Playground/mockingboard.bas`, `mockingboard-test.bas`). Registers: 0‑5 the
+three tones' periods (12 bits), 6 the noise's (5), 7 the mixer (tone off bits 0‑2, noise off
+3‑5), 8‑10 the amplitudes (4 bits, bit 4: the envelope's), 11‑12 the
+envelope's period, 13 its shape.
+
+**Sound** (`Emulator/PSGSound.swift`). The card records every register
+write with its cycle (`MockingboardCard.writes`, when not nil, as the
+speaker's clicks; `takePSGWrites`). `PSGRenderer` runs a chip from its
+registers a tick (8 cycles; the AY runs at the Apple's clock) at a time:
+the tones flip every `period` ticks (clock / (16 × period) Hz), the noise
+(a 17‑bit shift register, bit 0 ⊕ bit 3) and the envelope (16 levels, the
+CONT/ATT/ALT/HOLD shapes) step every 2 × `period` ticks, and a channel is
+on while its tone and its noise are high, each unless the mixer leaves it
+out (both out: on, its amplitude a level – how samples are played). The
+16 amplitudes are measured ones (Matthew Westcott's, as AppleWin and FUSE
+have them), not the data sheet's. `MockingboardStream` puts the writes in
+at their ticks, averages the ticks of each 44.1 kHz sample, takes out the
+DC (a high pass at about 35 Hz) and gives left and right in turn. Two
+cards: `takePSGWrites` numbers the second's chips 2 and 3, in cycle order
+with the first's; each card's first chip is on the left, its second on the
+right, the cards summed (chips 2 and 3 rendered only once written to). A
+stretch starts with a write or with the chips sounding, and rests once
+they are silent and nothing was written for ¼ s; paused, it fades out.
+`SoundPlayer` plays it on a stereo node of its own, at the same `volume`.
+
+`Data/headless.sh --mockingboard … --mb-wav PATH` writes it as a stereo
+WAV. `mockingboard.bas` checks both VIA timers in slots 4 and 5 and plays
+the iMac startup chord, F♯ major tuned about 30 cents flat, with six voices
+on either card or twelve voices across both. `mockingboard-test.bas`
+with cards in 4 and 5 (`--slot 4 mockingboard --slot 5 mockingboard`):
+each card's voices on its side (260/328/388 Hz left, 524/656/788 right,
+the second card the same), noise on both, the envelope, and a 12‑voice
+chord in both channels (louder, not clipped).
+
 ## The display
 
 `Screen.render` draws the screen from memory once per frame, in the mode the
@@ -356,7 +461,8 @@ each. With mixed graphics the last 4 rows too.
 `Apple2.Model.apple2e`, the unenhanced //e (6502), and
 `.apple2eEnhanced`, the enhanced //e (65C02, its ROM: lower case in
 Applesoft, MouseText in its firmware), both with 128K: an extended
-80‑column card in the aux slot.
+80‑column card in the aux slot (to take out: `auxCardEnabled`, *Without
+the 80‑column card* below).
 
 * **ROM:** 16K from $C000. $D000‑$FFFF as on the ][+. $C100‑$CFFF is
   its own firmware when INTCXROM ($C007) is on; $C300 is (unless
@@ -383,6 +489,19 @@ Applesoft, MouseText in its firmware), both with 128K: an extended
   `Apple2.capsLock` is off (it starts on). The unenhanced //e's Applesoft
   takes commands in capitals only; the enhanced //e's takes them in lower
   case too.
+
+**Without the 80‑column card** (`Apple2Machine.auxCardEnabled` false,
+`Apple2.auxCard`; headless `--no-aux-card`): a 64K //e. The switches
+still switch and read back, but aux memory – below $C000 and the
+language card's aux banks – reads `noAuxByte` ($A0; the real machine's
+floating bus) and its writes go nowhere: the aux half of `banks` holds
+$A0, a page written to aux is one of the `ioWritePages` and `write`
+drops the byte, and the language card's RAM with ALTZP on isn't put in
+flat memory (`read` gives $A0, `write` nothing). The firmware's test
+finds no card: PR#3 gives slot 3 to a card there (SLOTC3ROM; an empty
+slot hangs, as on the real //e), and ProDOS's MACHID has 64K and no
+80‑column card (`10100000` against `10110010`). Aux memory is cleared
+as the card goes in or out; states keep it.
 
 **Aux memory in flat memory.** The CPU's `mem` is 64K, so each page below
 $C000 holds the bank the CPU reads there; the other bank's copy of the
@@ -502,6 +621,8 @@ stretch of sound goes on through silences of up to ¼ s, then rests. A new
 stretch starts with 1/25 s of silence ahead, so a late frame doesn't break
 it up. `UI/SoundPlayer.swift` queues the samples on an `AVAudioPlayerNode`;
 a new stretch first drops what is still queued, so it plays at once.
+
+The Mockingboard's sound chips play alongside, in stereo (*Mockingboard*).
 
 The ][+ beeps at power‑on: the monitor's BELL, 192 clicks in about 0.1 s,
 about 940 Hz (`Data/headless.sh --run 1 --wav beep.wav`).

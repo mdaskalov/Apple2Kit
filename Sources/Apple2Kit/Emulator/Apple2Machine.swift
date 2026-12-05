@@ -3,14 +3,15 @@ import MOS6502
 
 /// An Apple ][ or ][+ with 48K and a 16K language card in slot 0 (to take
 /// out: `languageCardEnabled`), or an Apple //e (unenhanced, or enhanced
-/// with a 65C02) with 128K: an extended 80-column card in its aux slot, the
-/// language card built in; and a Disk II card in slot 6, on the `MOS6502`
-/// CPU.  A mouse card (slot 4), a ThunderClock (slot 5, with its ROM) and a
-/// hard disk controller with two drives (slot 7) are there to switch on
-/// (`mouseEnabled`, `thunderClockEnabled`, `hardDiskEnabled`), and a
-/// No-Slot Clock under the ROM (`noSlotClockEnabled`); a host puts its own
-/// cards in the other slots (`insert`).  The cards are `PeripheralCard`s
-/// (`slots`), in Peripheral/.
+/// with a 65C02) with 128K: an extended 80-column card in its aux slot (to
+/// take out: `auxCardEnabled`), the language card built in; and a Disk II card in slot 6, on the `MOS6502`
+/// CPU.  A mouse card (slot 4), a ThunderClock (with its ROM), a hard disk
+/// controller with two drives (slot 7) and two Mockingboards are there to
+/// put in (`put`, by kind: `CardKind`; or switched on in their usual slots:
+/// `mouseEnabled`, `thunderClockEnabled`, `hardDiskEnabled`,
+/// `mockingboardEnabled`), and a No-Slot Clock under the ROM
+/// (`noSlotClockEnabled`); a host puts its own cards in slots too
+/// (`insert`).  The cards are `PeripheralCard`s (`slots`), in Peripheral/.
 ///
 /// $0000-$BFFF is the CPU's own flat memory (`cpu.mem`); $C000-$CFFF goes
 /// through `read`/`write` (the CPU's I/O pages): the soft switches and the
@@ -98,10 +99,24 @@ public nonisolated final class Apple2Machine {
     /// The host's cards (`insert`), by slot.
     private var hostCards = [PeripheralCard?](repeating: nil, count: 8)
     /// The host's cards in that are `PeripheralCard.serve`d before each
-    /// instruction (the mouse card is served straight, a final class).
-    private var servedHostCards: [PeripheralCard] = []
-    /// A card is served: the mouse card's in, or a host's.
-    private var servesCards = false
+    /// instruction (the mouse card and the Mockingboard are served straight,
+    /// final classes).
+    @exclusivity(unchecked) private var servedHostCards: [PeripheralCard] = []
+    /// A card is served: the mouse card's in, a Mockingboard, or a host's.
+    @exclusivity(unchecked) private var servesCards = false
+    /// The Mockingboards in (`servesMockingboards`: none, one or both), as
+    /// `serveCards` asks them before each instruction: not retained
+    /// (`mockingboards` keeps them), as retaining one there made each
+    /// instruction a fifth slower.
+    @exclusivity(unchecked) private unowned(unsafe) var servedMockingboard: MockingboardCard
+    @exclusivity(unchecked) private unowned(unsafe) var servedSecondMockingboard: MockingboardCard
+    @exclusivity(unchecked) private var servesMockingboards = 0
+    /// The Disk II's row of switches ($C0n0-$C0nF: 8 + its slot) while it is
+    /// in, else -1: `io` goes to it straight.
+    @exclusivity(unchecked) private var diskSwitches = 8 + DiskII.slot
+    /// The slots (bits 1-7) whose card has registers at $Cn00-$CnFF
+    /// (`PeripheralCard.hasPageRegisters`).
+    private var pageRegisterSlots: UInt8 = 0
     /// The slots (bits 1-7) whose card has an expansion ROM
     /// (`PeripheralCard.expansionROM`).
     private var expansionSlots: UInt8 = 0
@@ -123,6 +138,14 @@ public nonisolated final class Apple2Machine {
     private var banks: [UInt8]
     /// For each page below $C000, the bank `cpu.mem` holds: aux (true) or main.
     private var auxInMemory = [Bool](repeating: false, count: 0xC0)
+    /// The //e without its extended 80-column card (`auxCardEnabled`): aux
+    /// memory reads `Self.noAuxByte` (in `banks`), its writes go nowhere.
+    private var noAuxCard = false
+    /// What the CPU reads of aux memory with no card in the aux slot: the
+    /// real //e's floating bus gives the byte the video last fetched, as
+    /// often as not a space of the text page – any value but the one
+    /// written makes a program's test for aux memory fail, as it should.
+    static let noAuxByte: UInt8 = 0xA0
     /// The language card's RAM of the bank ALTZP doesn't pick (aux while it is
     /// off, main while on): `languageCard.ram` is the one used.
     private var otherLanguageCardRAM = [UInt8](repeating: 0, count: 0x4000)
@@ -132,35 +155,60 @@ public nonisolated final class Apple2Machine {
     /// Keys to type (`type`), one each time the latch is clear.
     private var typeAhead: [UInt8] = []
     private var nextTypedKey: UInt64 = 0
+    /// Keys the host's keyboard typed too soon after the one in the latch
+    /// (`keyDown`), each typed once the code has taken the one before it.
+    private var heldBack: [HeldBackKey] = []
+    /// The cycle the last key went into the latch (`keyDown`, `type`).
+    private var lastKeyCycle: UInt64 = 0
+
+    private struct HeldBackKey {
+        let ascii: UInt8, id: Int
+        /// It went up before it was typed: it is typed as a key let go at once.
+        var up = false
+    }
     /// The paddles, the push buttons and a joystick (`GamePort`).
     public var gamePort = GamePort()
     /// The mouse card in slot 4 (`MouseCard`), there while `mouseEnabled`.
-    public private(set) var mouse = MouseCard()
-    /// The mouse card is in slot 4 (`plug`): its ROM page there, its
-    /// firmware run.  Put in, it starts afresh (as at power-on).
+    @exclusivity(unchecked) public private(set) var mouse = MouseCard()
+    /// The mouse card is in slot 4 (`put`; a card there comes out): its ROM
+    /// page there, its firmware run.  Put in, it starts afresh (as at power-on).
     public var mouseEnabled: Bool {
         get { mouse.isPlugged }
-        set { plug(mouse, newValue) }
+        set { put(.mouse, on: newValue) }
     }
     /// The hard disk controller in slot 7 (`HardDiskCard`), there while
     /// `hardDiskEnabled`; its images (`attachHardDisk`) stay when it's out.
     public private(set) var hardDisk = HardDiskCard()
-    /// The hard disk controller is in slot 7 (`plug`): its ROM page there,
+    /// The hard disk controller is in slot 7 (`put`): its ROM page there,
     /// its firmware run.  The autostart ROM boots drive 1 before the Disk II
-    /// (it scans from slot 7 down); with no image there it goes on to slot 6.
+    /// (it scans from slot 7 down); with no image there it goes on to the
+    /// Disk II's slot.
     public var hardDiskEnabled: Bool {
         get { hardDisk.isPlugged }
-        set { plug(hardDisk, newValue) }
+        set { put(.hardDisk, on: newValue) }
     }
-    /// The ThunderClock Plus in slot 5 (`ThunderClockCard`), there while
-    /// `thunderClockEnabled`; one of the `cards` only with its ROM
-    /// (`init`'s `clockROM`).
+    /// The ThunderClock Plus (`ThunderClockCard`), in slot 5 while
+    /// `thunderClockEnabled`, or where it is `put`; one of the `cards` only
+    /// with its ROM (`init`'s `clockROM`).
     public private(set) var thunderClock: ThunderClockCard
-    /// The ThunderClock is in slot 5 (`plug`; without its ROM it stays out):
-    /// ProDOS finds it as it starts and dates its files.
+    /// The ThunderClock is in (in slot 5, `put`; without its ROM it stays
+    /// out): ProDOS finds it as it starts and dates its files.
     public var thunderClockEnabled: Bool {
         get { thunderClock.isPlugged }
-        set { if thunderClock.rom != nil { plug(thunderClock, newValue) } }
+        set { put(.thunderClock, on: newValue) }
+    }
+    /// The two Mockingboards (`MockingboardCard`), each in a slot it was
+    /// `put` in, or out: the first's sound chips are 0 and 1 of
+    /// `takePSGWrites`, the second's 2 and 3.
+    @exclusivity(unchecked) public private(set) var mockingboards: [MockingboardCard]
+    /// The first Mockingboard: the one `mockingboardEnabled` puts in.
+    public var mockingboard: MockingboardCard { mockingboards[0] }
+    /// A Mockingboard is in (`put`): switched on, the first goes in the first
+    /// of slots 4, 5 and 2 no card is in (with none free it stays out);
+    /// off, both come out.  Put in, it starts afresh, silent.
+    public var mockingboardEnabled: Bool {
+        get { mockingboards.contains { $0.isPlugged } }
+        set { put(.mockingboard, on: newValue) }
     }
     /// The No-Slot Clock under the ROM (`NoSlotClock`): its state.
     public private(set) var noSlotClock = NoSlotClock()
@@ -174,12 +222,13 @@ public nonisolated final class Apple2Machine {
     public var clockTime: () -> Date = { Date() } {
         didSet { thunderClock.now = clockTime }
     }
-    /// The Disk II card is in slot 6 (`plug`; as it is at first).  Out: the
-    /// slot is empty – nothing boots from it, its switches read 0 – and the
-    /// disks stay in its drives (`disk`) for when it goes back in.
+    /// The Disk II card is in (`put`: in slot 6 as at first, or where it
+    /// was put).  Out: the slot is empty – nothing boots from it, its
+    /// switches read 0 – and the disks stay in its drives (`disk`) for when
+    /// it goes back in; switched on, it goes in slot 6.
     public var diskIIEnabled: Bool {
         get { disk.isPlugged }
-        set { plug(disk, newValue) }
+        set { put(.diskII, on: newValue) }
     }
     /// The language card is in slot 0 (`plug`; as it is at first).  Out
     /// (the ][ and ][+ only: the //e's is built in, and a machine without
@@ -189,6 +238,25 @@ public nonisolated final class Apple2Machine {
     public var languageCardEnabled: Bool {
         get { languageCard.isPlugged }
         set { plug(languageCard, newValue) }
+    }
+    /// The //e's extended 80-column card is in its aux slot (as it is at
+    /// first): 128K, 80 columns, double hi-res.  Out: 64K – the 80COL, RAMRD,
+    /// RAMWRT, ALTZP and 80STORE switches still switch, but aux memory (and
+    /// the language card's aux banks) reads `noAuxByte` and isn't written:
+    /// the firmware's 80 columns and ProDOS find no card, a program needing
+    /// 128K says so.  Aux memory is cleared as it goes in or out.  Always
+    /// false on the ][ and ][+ (no aux slot; setting it does nothing).
+    public var auxCardEnabled: Bool {
+        get { isIIe && !noAuxCard }
+        set {
+            guard isIIe, newValue == noAuxCard else { return }
+            unmapLanguageCard()
+            syncBanks()
+            noAuxCard = !newValue
+            clearAuxMemory()
+            mapLanguageCard()
+            mapAuxMemory()
+        }
     }
     /// The hooks (`addHook`, Hooks.swift): Swift where the CPU reaches an
     /// address, and the natives (`addNative`, Natives.swift) where a JSR
@@ -268,6 +336,8 @@ public nonisolated final class Apple2Machine {
         self.rom = rom
         self.diskROM = diskROM
         thunderClock = ThunderClockCard(rom: clockROM)
+        mockingboards = (0 ..< CardKind.mockingboard.count).map { _ in MockingboardCard() }
+        (servedMockingboard, servedSecondMockingboard) = (mockingboards[0], mockingboards[1])
         isIIe = model.isIIe
         opcodes = Opcode.table(for: model.cpuVariant)
         banks = [UInt8](repeating: 0, count: model.isIIe ? 0x18000 : 0)
@@ -305,6 +375,7 @@ public nonisolated final class Apple2Machine {
         for page in 0 ..< 0xC0 { cpu.ioWritePages[page] = false }
         iie = IIeSwitches()
         otherLanguageCardRAM = [UInt8](repeating: 0, count: 0x4000)
+        clearAuxMemory()
         if rom == nil { cls() }                 // no ROM clears the screen
         languageCard.powerOn()
         if !languageCardEnabled { languageCard.pullOut() }
@@ -319,6 +390,7 @@ public nonisolated final class Apple2Machine {
         annunciators = 0
         keyboard = Keyboard(repeats: isIIe)
         typeAhead = []
+        heldBack = []
         diskROMHidden = false
         (cpu.a, cpu.x, cpu.y, cpu.sp, cpu.p) = (0, 0, 0, 0xFF, 0x34)
         cpu.reset()
@@ -344,15 +416,43 @@ public nonisolated final class Apple2Machine {
         cpu.reset()
     }
 
+    /// RESET into the monitor (`*`), as CALL -151 just after one: `reset`,
+    /// then what the autostart RESET does before it goes on (the
+    /// annunciators, the expansion ROM let go, the key strobe cleared),
+    /// then the CPU at OLDRST ($FF59, in every model's monitor): SETNORM,
+    /// INIT, SETVID, SETKBD (text, the full window, PR#0, IN#0), the beep.
+    /// The soft-reset vector ($3F2) isn't used or changed: a program's
+    /// can't make it reboot.
+    ///
+    /// The PC is left in PCL/PCH ($3A): L with no address lists where the
+    /// RESET stopped the program, G goes on there – with luck: the
+    /// registers and the stack are the monitor's, the switches as RESET
+    /// left them.
+    public func resetToMonitor() {
+        let pc = cpu.pc
+        reset()
+        if model != .apple2 {
+            for address: UInt16 in [0xC058, 0xC05A, 0xC05D, 0xC05F] { throwSwitch(address) }
+        }
+        expansionSlot = 0
+        throwSwitch(0xC010)
+        writeMain([UInt8(pc & 0xFF), UInt8(pc >> 8)], at: 0x3A)
+        cpu.pc = 0xFF59
+    }
+
     // MARK: running
 
     /// Runs `cycles` CPU cycles (to the end of the instruction they end in).
     /// Throws when the CPU jams (`CPU6502.CPUError`).
     public func run(cycles: Int) throws {
         let end = cpu.cycles + UInt64(cycles)
-        while cpu.cycles < end {
+        while true {
+            let now = cpu.cycles                // read once: each read of it is checked (another module's)
+            guard now < end else { break }
+            if !heldBack.isEmpty { typeHeldBackKey() }
             if !typeAhead.isEmpty { typeNextKey() }
-            try step()
+            if servesCards { serveCards(at: now) }
+            try stepCPU()
         }
     }
 
@@ -360,7 +460,7 @@ public nonisolated final class Apple2Machine {
     /// (the mouse card's) taken unless I is set.  A host running the CPU
     /// itself steps here, not `cpu.step`, for the interrupts.
     @inline(__always) public func step() throws {
-        if servesCards { serveCards() }
+        if servesCards { serveCards(at: cpu.cycles) }
         try stepCPU()
     }
 
@@ -387,10 +487,15 @@ public nonisolated final class Apple2Machine {
         throw CPU6502.CPUError.tooManySteps(pc: cpu.pc)
     }
 
-    /// The cards that are served (`PeripheralCard.serve`): the IRQ line
-    /// taken if one holds it.
-    private func serveCards() {
+    /// The cards that are served (`PeripheralCard.serve`) at cycle `now`
+    /// (the CPU's): the IRQ line taken if one holds it.
+    private func serveCards(at now: UInt64) {
         var irq = mouse.isPlugged && mouse.serve(self)
+        if servesMockingboards > 0 {
+            // both asked: each brings its timers up to date
+            if servedMockingboard.holdsIRQ(at: now) { irq = true }
+            if servesMockingboards > 1 && servedSecondMockingboard.holdsIRQ(at: now) { irq = true }
+        }
         for card in servedHostCards where card.serve(self) { irq = true }
         if irq { cpu.irq() }
     }
@@ -451,12 +556,103 @@ public nonisolated final class Apple2Machine {
     }
 
     /// Every card the machine has, plugged in or not (`PeripheralCard.isPlugged`),
-    /// by slot: the language card (0), the mouse card (4), the ThunderClock
-    /// (5, with its ROM), the Disk II (6), the hard disk controller (7) and
-    /// the host's (`insert`).  For a host's menu of switches (`plug`).
+    /// by slot (one out: the slot it was in last, or its usual one): the
+    /// language card (0), the mouse card (4), the ThunderClock (5, with its
+    /// ROM), the Disk II (6), the hard disk controller (7), the two
+    /// Mockingboards (4 at first) and the host's (`insert`).
     public var cards: [PeripheralCard] {
         let clock: [PeripheralCard] = thunderClock.rom == nil ? [] : [thunderClock]
-        return ([languageCard, mouse, disk, hardDisk] + clock + hostCards.compactMap { $0 }).sorted { $0.slot < $1.slot }
+        // by slot, in this order where two say the same (all but one of them out)
+        return ([languageCard, mouse] + mockingboards + [disk, hardDisk] + clock + hostCards.compactMap { $0 })
+            .enumerated().sorted { ($0.element.slot, $0.offset) < ($1.element.slot, $1.offset) }.map(\.element)
+    }
+
+    /// The kind of `card`, one of the machine's own (`cards`); nil: the
+    /// language card, or a host's.
+    public func kind(of card: PeripheralCard) -> CardKind? {
+        if card === disk { return .diskII }
+        if card === hardDisk { return .hardDisk }
+        if card === mouse { return .mouse }
+        if card === thunderClock { return .thunderClock }
+        if mockingboards.contains(where: { $0 === card }) { return .mockingboard }
+        return nil
+    }
+
+    /// The machine's cards of `kind` (the ThunderClock: none without its ROM).
+    private func cards(of kind: CardKind) -> [PeripheralCard] {
+        switch kind {
+        case .diskII: [disk]
+        case .hardDisk: [hardDisk]
+        case .mouse: [mouse]
+        case .thunderClock: thunderClock.rom == nil ? [] : [thunderClock]
+        case .mockingboard: mockingboards
+        }
+    }
+
+    /// The kind of card in each slot, 0-7 (nil: empty, the language card in
+    /// 0, or a host's card): what a host's menu shows, and keeps (`put`).
+    public var slotKinds: [CardKind?] { slots.map { $0.flatMap(kind(of:)) } }
+
+    /// A card of `kind` can go in `slot` (1-7, `put`): it is one of its
+    /// slots (`CardKind.slots`), no host's card is in it, and the machine
+    /// has one more of the kind – a Mockingboard not in yet, or the card of a
+    /// kind it has one of, wherever it is (it moves) – or one is there.  None
+    /// for the ThunderClock without its ROM.
+    public func canPut(_ kind: CardKind, inSlot slot: Int) -> Bool {
+        guard kind.slots.contains(slot), hostCards[slot]?.isPlugged != true else { return false }
+        if slotKinds[slot] == kind { return true }
+        let all = cards(of: kind)
+        return kind.count == 1 ? !all.isEmpty : all.contains { !$0.isPlugged }
+    }
+
+    /// Puts a card of `kind` in `slot` (1-7), or (nil) takes the machine's
+    /// card there out: the card in it comes out (a host's stays: then
+    /// nothing happens, false), and one of a kind the machine has one of
+    /// leaves the slot it was in (it moves).  As `plug` does, a card starts
+    /// afresh, its disks and images staying.  Programs look for cards as
+    /// they start: put before booting (or restart).  False: it can't go
+    /// there (`canPut`); a card of the kind there already stays as it is.
+    @discardableResult
+    public func put(_ kind: CardKind?, inSlot slot: Int) -> Bool {
+        precondition((1 ... 7).contains(slot), "slots 1-7")
+        guard let kind else {
+            guard let card = slots[slot] else { return true }
+            guard self.kind(of: card) != nil else { return false }
+            plug(card, false)
+            return true
+        }
+        guard canPut(kind, inSlot: slot) else { return false }
+        if slotKinds[slot] == kind { return true }
+        let all = cards(of: kind)
+        guard let card = kind.count == 1 ? all.first : all.first(where: { !$0.isPlugged }) else { return false }
+        if card.isPlugged { plug(card, false) }
+        card.slot = slot
+        plug(card, true)
+        return true
+    }
+
+    /// The switches' `put` (`mouseEnabled`, …): on, a card of `kind` in its
+    /// usual slot (`CardKind.usualSlot`) unless one is in – a Mockingboard in
+    /// the first of `MockingboardCard.slots` no card is in, else none; a
+    /// Mockingboard in the way moves to the first other one of those that is
+    /// free (else it comes out), as before slots could be chosen.  Off,
+    /// every one of the kind out.
+    func put(_ kind: CardKind, on: Bool) {
+        let all = cards(of: kind)
+        guard on else {
+            for card in all where card.isPlugged { plug(card, false) }
+            return
+        }
+        guard !all.contains(where: \.isPlugged) else { return }
+        guard let slot = kind == .mockingboard ? MockingboardCard.slots.first(where: { slots[$0] == nil }) : kind.usualSlot
+        else { return }
+        if let board = slots[slot], self.kind(of: board) == .mockingboard,
+           let other = MockingboardCard.slots.first(where: { $0 != slot && slots[$0] == nil }) {
+            plug(board, false)
+            board.slot = other
+            plug(board, true)
+        }
+        put(kind, inSlot: slot)
     }
 
     /// `card` can be taken out: all but the //e's language card (built in)
@@ -466,11 +662,12 @@ public nonisolated final class Apple2Machine {
     }
 
     /// Plugs `card` (one of `cards`) into its slot, or takes it out (if it
-    /// `canUnplug`): its ROM page, switches and firmware come and go.  The
-    /// machine's own cards start afresh as they go in or out (as at
-    /// power-on: the language card's RAM cleared, the mouse's state), their
-    /// disks staying; a host's goes as it is.  Programs look for cards as
-    /// they start: plug before booting (or restart).
+    /// `canUnplug`): its ROM page, switches and firmware come and go.  One
+    /// of the machine's cards in the slot comes out (a host's stays: `card`
+    /// stays out).  The machine's own cards start afresh as they go in or
+    /// out (as at power-on: the language card's RAM cleared, the mouse's
+    /// state), their disks staying; a host's goes as it is.  Programs look
+    /// for cards as they start: plug before booting (or restart).
     public func plug(_ card: PeripheralCard, _ on: Bool) {
         guard on != card.isPlugged, on || canUnplug(card) else { return }
         precondition(cards.contains { $0 === card }, "one of the machine's cards")
@@ -481,7 +678,11 @@ public nonisolated final class Apple2Machine {
             card.isPlugged = on
             mapLanguageCard()
         } else {
-            if card === mouse || card === disk || card === hardDisk || card === thunderClock { card.powerOn() }
+            if on, let other = slots[card.slot], other !== card {
+                guard kind(of: other) != nil else { return }
+                plug(other, false)
+            }
+            if kind(of: card) != nil { card.powerOn() }
             card.isPlugged = on
         }
         placeCards()
@@ -500,10 +701,17 @@ public nonisolated final class Apple2Machine {
         var new = [PeripheralCard?](repeating: nil, count: 8)
         for card in cards where card.isPlugged { new[card.slot] = card }
         slots = new
-        servedHostCards = new.compactMap { $0 }.filter { $0.isServed && $0 !== mouse }
-        servesCards = mouse.isPlugged || !servedHostCards.isEmpty
+        servedHostCards = new.compactMap { $0 }.filter { $0.isServed && kind(of: $0) == nil }
+        let boards = mockingboards.filter(\.isPlugged)
+        servesMockingboards = boards.count
+        servedMockingboard = boards.first ?? mockingboards[0]
+        servedSecondMockingboard = boards.count > 1 ? boards[1] : mockingboards[1]
+        diskSwitches = disk.isPlugged ? 8 + disk.slot : -1
+        servesCards = mouse.isPlugged || !boards.isEmpty || !servedHostCards.isEmpty
         expansionSlots = 0
         for slot in 1 ... 7 where new[slot]?.expansionROM != nil { expansionSlots |= 1 << slot }
+        pageRegisterSlots = 0
+        for slot in 1 ... 7 where new[slot]?.hasPageRegisters == true { pageRegisterSlots |= 1 << slot }
         if expansionSlots & 1 << expansionSlot == 0 { expansionSlot = 0 }
         for slot in 1 ... 7 { putROMPage(slot) }
         for card in old + new { for entry in card?.firmwareEntries ?? [] { refreshTrap(entry) } }
@@ -520,18 +728,55 @@ public nonisolated final class Apple2Machine {
     /// Key `id` (the host's own number for it) went down, typing `ascii`
     /// (0-127).  It is down until `keyUp`: the //e's any-key-down, and its
     /// repeat (`Keyboard`).  The host's own repeats are left out.
+    ///
+    /// The latch holds one key, and the CPU runs in bursts (a frame's
+    /// cycles at a time), so two keys typed between two bursts would be
+    /// one: the first never read.  A key typed while the latch still has
+    /// one that went in less than a frame's cycles ago is held back
+    /// (`typeHeldBackKey`) – and any after it, in order: typed once the
+    /// code takes the one before it, as fast typing on the real machine
+    /// is.  A program that doesn't read the keyboard for a frame loses the
+    /// key there as it would.
     public func keyDown(_ ascii: UInt8, id: Int) {
-        keyboard.keyDown(ascii, id: id, at: cpu.cycles)
+        let now = cpu.cycles
+        guard heldBack.isEmpty, !keyInLatchIsNew(at: now) else {
+            heldBack.append(HeldBackKey(ascii: ascii & 0x7F, id: id))
+            return
+        }
+        keyboard.keyDown(ascii, id: id, at: now)
+        lastKeyCycle = now
     }
 
     /// Key `id` went up.
     public func keyUp(id: Int) {
-        keyboard.keyUp(id: id)
+        if let i = heldBack.firstIndex(where: { $0.id == id && !$0.up }) {
+            heldBack[i].up = true
+        } else {
+            keyboard.keyUp(id: id)
+        }
     }
 
-    /// Every key up: the host lost the keyboard.
+    /// Every key up: the host lost the keyboard (keys held back are still typed).
     public func releaseKeys() {
         keyboard.releaseAll()
+        for i in heldBack.indices { heldBack[i].up = true }
+    }
+
+    /// The latch has a key not read yet that went in less than a frame's cycles before `cycle`.
+    private func keyInLatchIsNew(at cycle: UInt64) -> Bool {
+        keyboard.latch & 0x80 != 0 && cycle &- lastKeyCycle < UInt64(Self.cyclesPerFrame)
+    }
+
+    /// The first key held back (`keyDown`): once the code has taken the
+    /// key in the latch and had a moment (2000 cycles) for it, as `type`'s
+    /// keys; or a frame's cycles after that key went in, read or not.
+    private func typeHeldBackKey() {
+        let now = cpu.cycles
+        guard keyboard.latch & 0x80 == 0 ? now >= nextTypedKey : !keyInLatchIsNew(at: now) else { return }
+        let key = heldBack.removeFirst()
+        keyboard.keyDown(key.ascii, id: key.id, at: now)
+        if key.up { keyboard.keyUp(id: key.id) }
+        lastKeyCycle = now
     }
 
     /// $C000 read at `cycle` (by a host's routine in place of the code):
@@ -578,6 +823,10 @@ public nonisolated final class Apple2Machine {
 
     public var isTyping: Bool { !typeAhead.isEmpty }
 
+    /// Keys the code hasn't read yet: one in the latch, keys typed fast
+    /// held back (`keyDown`), `type`'s.
+    public var hasUnreadKeys: Bool { keyboard.latch & 0x80 != 0 || !heldBack.isEmpty || !typeAhead.isEmpty }
+
     // MARK: speaker
 
     /// The clicks since the last call, in order (empty unless `clicks` is set).
@@ -587,18 +836,56 @@ public nonisolated final class Apple2Machine {
         return taken
     }
 
+    /// The Mockingboards keep their writes to their sound chips for the
+    /// sound (`MockingboardCard.writes`, `takePSGWrites`), as `clicks` the
+    /// speaker's clicks.
+    public var recordsPSGWrites: Bool {
+        get { mockingboard.writes != nil }
+        set { for card in mockingboards { card.writes = newValue ? [] : nil } }
+    }
+
+    /// A Mockingboard has writes not yet taken (`takePSGWrites`).
+    public var hasPSGWrites: Bool { mockingboards.contains { $0.writes?.isEmpty == false } }
+
+    /// The Mockingboards' writes to their sound chips since the last call,
+    /// in order (empty unless `recordsPSGWrites`): the first card's chips 0
+    /// and 1, the second's 2 and 3 (`PSGWrite.chip`).
+    public func takePSGWrites() -> [PSGWrite] {
+        let first = mockingboards[0].takeWrites()
+        var second = mockingboards[1].takeWrites()
+        guard !second.isEmpty else { return first }
+        for i in second.indices { second[i].chip += 2 }
+        guard !first.isEmpty else { return second }
+        var merged: [PSGWrite] = []
+        merged.reserveCapacity(first.count + second.count)
+        var (i, j) = (0, 0)
+        while i < first.count || j < second.count {
+            if j == second.count || i < first.count && first[i].cycle <= second[j].cycle {
+                merged.append(first[i])
+                i += 1
+            } else {
+                merged.append(second[j])
+                j += 1
+            }
+        }
+        return merged
+    }
+
     /// The next key of `typeAhead` once the code has taken the last one and
     /// had a moment (2000 cycles) for it.
     private func typeNextKey() {
         guard keyboard.latch & 0x80 == 0, cpu.cycles >= nextTypedKey else { return }
         keyboard.press(typeAhead.removeFirst())
+        lastKeyCycle = cpu.cycles
     }
 
     // MARK: memory map
 
     private func read(_ a: UInt16) -> UInt8 {
         if a >= 0xD000 {
-            guard !cardReadsRAM, let rom else { return languageCard.ram[languageCard.offset(a)] }
+            guard !cardReadsRAM, let rom else {
+                return auxLanguageCardMissing ? Self.noAuxByte : languageCard.ram[languageCard.offset(a)]
+            }
             let byte = rom[Int(a) - 0xD000 + romOffset]
             return noSlotClockEnabled && a >= 0xF800 && !isIIe && !cardWritesRAM
                 ? noSlotClock.access(a, byte: byte, now: clockTime) : byte
@@ -614,7 +901,11 @@ public nonisolated final class Apple2Machine {
         let slot = Int(a >> 8) - 0xC0
         if slot < 8 {
             if expansionSlots & 1 << slot != 0 { expansionSlot = slot }
-            guard let card = slots[slot] else { return 0 }              // its ROM page (`putROMPage`)
+            guard let card = slots[slot] else { return 0 }
+            if pageRegisterSlots & 1 << slot != 0 {
+                return card.pageAccess(Int(a & 0xFF), write: false, value: 0, cycles: cpu.cycles)
+            }
+            // its ROM page (`putROMPage`)
             return card.romShown && !(diskROMHidden && card.isBootDevice) ? cpu.mem[Int(a)] : 0
         }
         defer { if a == 0xCFFF { expansionSlot = 0 } }
@@ -632,7 +923,7 @@ public nonisolated final class Apple2Machine {
     private func write(_ a: UInt16, _ value: UInt8) {
         if a >= 0xD000 {
             if cardWritesRAM {
-                languageCard.ram[languageCard.offset(a)] = value
+                if !auxLanguageCardMissing { languageCard.ram[languageCard.offset(a)] = value }
             } else if noSlotClockEnabled && a >= 0xF800 && !isIIe && !cardReadsRAM && rom != nil {
                 _ = noSlotClock.access(a, byte: 0, now: clockTime)
             }
@@ -640,6 +931,7 @@ public nonisolated final class Apple2Machine {
             if discards && a >= 0x2000 && a < 0x6000 { return drawnWrite(a, value) }
             let page = Int(a >> 8)
             let aux = isIIe && banks(of: page).write
+            if aux && noAuxCard { return }                              // no card: nowhere
             if aux == (isIIe && auxInMemory[page]) {                    // a host's I/O page
                 let old = cpu.mem[Int(a)]
                 cpu.mem[Int(a)] = value
@@ -655,7 +947,11 @@ public nonisolated final class Apple2Machine {
             }
             if a < 0xC800 {
                 let slot = Int(a >> 8) & 7
-                if expansionSlots & 1 << slot != 0 && !(isIIe && internalROMShown(a)) { expansionSlot = slot }
+                let cardShown = !(isIIe && internalROMShown(a))
+                if expansionSlots & 1 << slot != 0 && cardShown { expansionSlot = slot }
+                if pageRegisterSlots & 1 << slot != 0 && cardShown, let card = slots[slot] {
+                    _ = card.pageAccess(Int(a & 0xFF), write: true, value: value, cycles: cpu.cycles)
+                }
             } else if a == 0xCFFF {
                 iie.intC8ROM = false
                 expansionSlot = 0
@@ -719,8 +1015,9 @@ public nonisolated final class Apple2Machine {
     /// After a switch of the //e's memory: each page of `cpu.mem` below $C000
     /// holds the bank the CPU reads there (a page whose bank changed swapped
     /// with `banks`), and its writes go through `write` when they go to the
-    /// other bank (the CPU's `ioWritePages`).  Code reading main memory and
-    /// writing aux runs as fast as any.
+    /// other bank (the CPU's `ioWritePages`), or to aux with no card (they
+    /// go nowhere).  Code reading main memory and writing aux runs as fast
+    /// as any.
     private func mapAuxMemory() {
         guard isIIe else { return }
         cpu.mem.withUnsafeMutableBufferPointer { mem in
@@ -733,11 +1030,33 @@ public nonisolated final class Apple2Machine {
                         inMemory.update(from: stored.baseAddress! + (read ? 0xC000 : 0) + a, count: 0x100)
                         auxInMemory[page] = read
                     }
-                    cpu.ioWritePages[page] = read != write
+                    cpu.ioWritePages[page] = read != write || write && noAuxCard
                 }
             }
         }
     }
+
+    /// Aux memory as the card goes in (zeros) or out, or at power-on: the
+    /// bank below $C000, with the pages of it `cpu.mem` holds, `noAuxByte`
+    /// without the card; the language card's aux RAM cleared (unmapped:
+    /// `unmapLanguageCard`).
+    private func clearAuxMemory() {
+        guard isIIe else { return }
+        let fill = noAuxCard ? Self.noAuxByte : 0
+        banks.withUnsafeMutableBufferPointer { UnsafeMutableBufferPointer(rebasing: $0[0xC000...]).update(repeating: fill) }
+        for page in 0 ..< 0xC0 where auxInMemory[page] {
+            cpu.mem.replaceSubrange(page << 8 ..< page << 8 + 0x100, with: repeatElement(fill, count: 0x100))
+        }
+        if iie.altZP {
+            languageCard.ram = [UInt8](repeating: 0, count: 0x4000)
+        } else {
+            otherLanguageCardRAM = [UInt8](repeating: 0, count: 0x4000)
+        }
+    }
+
+    /// The language card's RAM the CPU switched to is the aux bank (ALTZP)
+    /// and there's no card there: it reads `noAuxByte`, isn't written.
+    @inline(__always) private var auxLanguageCardMissing: Bool { noAuxCard && iie.altZP }
 
     /// The display switches as the screen shows them: with 80STORE on, page 1
     /// (PAGE2 picks a bank then).
@@ -871,7 +1190,7 @@ public nonisolated final class Apple2Machine {
                 _ = card.access(low & 0xF, write: write, value: value, cycles: cpu.cycles)
                 mapLanguageCard()
             }
-        case 0x8 + DiskII.slot where disk.isPlugged:
+        case diskSwitches:
             // the Disk II straight (a final class): disk code reads $C0EC tens of thousands of times a second
             return disk.access(low & 0xF, write: write, value: value, cycles: cpu.cycles)
         case 0x9 ... 0xF:
@@ -961,16 +1280,15 @@ public nonisolated final class Apple2Machine {
         }
     }
 
-    /// Puts `card` in `slot` (1-7, not the Disk II's 6, the mouse card's 4,
-    /// the ThunderClock's 5 or the hard disk's 7), or takes the card there out (nil): its ROM
-    /// page is read at $Cn00-$CnFF, its switches are $C080 + slot × 16 on,
-    /// its firmware runs where it says (`PeripheralCard`).  Not powered on:
-    /// it goes in as it is.
+    /// Puts `card` in `slot` (1-7), or takes the host's card there out
+    /// (nil): its ROM page is read at $Cn00-$CnFF, its switches are $C080 +
+    /// slot × 16 on, its firmware runs where it says (`PeripheralCard`).  The
+    /// machine's card in the slot comes out, and none goes in while it is
+    /// there (`canPut`).  Not powered on: it goes in as it is.
     public func insert(_ card: PeripheralCard?, slot: Int) {
-        precondition((1 ... 7).contains(slot)
-                         && ![DiskII.slot, MouseCard.slot, ThunderClockCard.slot, HardDiskCard.slot].contains(slot),
-                     "slots 1-7 but the Disk II's, the mouse card's, the ThunderClock's and the hard disk's")
+        precondition((1 ... 7).contains(slot), "slots 1-7")
         hostCards[slot]?.isPlugged = false
+        if card != nil, let own = slots[slot], kind(of: own) != nil { plug(own, false) }
         card?.slot = slot
         card?.isPlugged = true
         hostCards[slot] = card
@@ -1026,22 +1344,26 @@ public nonisolated final class Apple2Machine {
         c.cpu.stopsAtBRK = cpu.stopsAtBRK
         c.languageCard = adopt(languageCard.copy(), like: languageCard)
         c.mappedBank2 = mappedBank2
+        c.noAuxCard = noAuxCard
+        c.iie = iie
         c.mapLanguageCard()                     // as it is: only its flags
         c.hostCards = hostCards.map { $0.map { adopt($0.copy(), like: $0) } }
         c.disk = adopt(disk.copy(), like: disk)
         c.mouse = adopt(mouse.copy(), like: mouse)
         c.hardDisk = adopt(hardDisk.copy(), like: hardDisk)
         c.thunderClock = adopt(thunderClock.copy(), like: thunderClock)
+        c.mockingboards = mockingboards.map { adopt($0.copy(), like: $0) }
         c.placeCards()
         c.expansionSlot = expansionSlot
         (c.noSlotClockEnabled, c.noSlotClock) = (noSlotClockEnabled, noSlotClock)
         c.clockTime = clockTime
         c.video = video
         c.annunciators = annunciators
-        c.iie = iie
         c.keyboard = keyboard
         c.typeAhead = typeAhead
         c.nextTypedKey = nextTypedKey
+        c.heldBack = heldBack
+        c.lastKeyCycle = lastKeyCycle
         c.gamePort = gamePort
         c.hooks = hooks
         for address in hooks.hooked { c.refreshTrap(address) }
@@ -1066,7 +1388,11 @@ public nonisolated final class Apple2Machine {
                      nextTypedKey: nextTypedKey, gamePort: gamePort, mouseEnabled: mouseEnabled, mouse: mouse.copy(),
                      hardDiskEnabled: hardDiskEnabled, thunderClockEnabled: thunderClockEnabled, thunderClock: thunderClock.chip,
                      noSlotClockEnabled: noSlotClockEnabled, noSlotClock: noSlotClock, expansionSlot: expansionSlot,
-                     verticalBlanks: mouse.verticalBlanks, speakerClicks: speakerClicks)
+                     verticalBlanks: mouse.verticalBlanks, speakerClicks: speakerClicks,
+                     mockingboardEnabled: mockingboards[0].isPlugged, mockingboard: mockingboards[0].copy(),
+                     diskIISlot: disk.slot, thunderClockSlot: thunderClock.slot, mockingboardSlot: mockingboards[0].slot,
+                     secondMockingboardEnabled: mockingboards[1].isPlugged, secondMockingboard: mockingboards[1].copy(),
+                     secondMockingboardSlot: mockingboards[1].slot, auxCardEnabled: auxCardEnabled)
     }
 
     /// Puts the machine in `state`, one of a machine of this model; throws
@@ -1095,25 +1421,53 @@ public nonisolated final class Apple2Machine {
         languageCard = adopt(state.languageCard.copy(), like: languageCard)
         languageCard.isPlugged = state.languageCardEnabled ?? true
         mappedBank2 = state.mappedBank2
-        mapLanguageCard()                       // as it is: only its flags
+        noAuxCard = isIIe && state.auxCardEnabled == false
         iie = state.iie
+        mapLanguageCard()                       // as it is: only its flags
         video = state.video
         annunciators = state.annunciators ?? 0
         diskROMHidden = state.diskROMHidden
         disk.restore(state.disk)
         disk.isPlugged = state.diskIIEnabled ?? true
+        disk.slot = state.diskIISlot ?? DiskII.slot
         hardDisk.isPlugged = state.hardDiskEnabled ?? false
         keyboard = state.keyboard
         typeAhead = [UInt8](state.typeAhead)
         nextTypedKey = state.nextTypedKey
+        heldBack = []
+        lastKeyCycle = 0
         gamePort = state.gamePort
         mouse = adopt(state.mouse.copy(), like: mouse)
         mouse.isPlugged = state.mouseEnabled
         mouse.verticalBlanks = state.verticalBlanks
         thunderClock.isPlugged = thunderClock.rom != nil && state.thunderClockEnabled == true
+        thunderClock.slot = state.thunderClockSlot ?? ThunderClockCard.slot
         thunderClock.chip = state.thunderClock ?? UPD1990AC(offset: thunderClock.chip.offset)
         noSlotClockEnabled = state.noSlotClockEnabled ?? false
         noSlotClock = state.noSlotClock ?? NoSlotClock()
+        let recordsPSG = recordsPSGWrites
+        let boards = [(state.mockingboard, state.mockingboardEnabled, state.mockingboardSlot),
+                      (state.secondMockingboard, state.secondMockingboardEnabled, state.secondMockingboardSlot)]
+        mockingboards = zip(mockingboards, boards).map { card, saved in
+            let restored = adopt(saved.0?.copy() ?? MockingboardCard(), like: card)
+            restored.isPlugged = saved.1 ?? false
+            restored.slot = saved.2 ?? MockingboardCard.slots[0]
+            return restored
+        }
+        if state.mockingboardSlot == nil {
+            // saved before the cards moved: the first free of 4, 5, 2, else out
+            let taken = Set(([mouse, disk, hardDisk, thunderClock] + hostCards.compactMap { $0 }).filter(\.isPlugged).map(\.slot))
+            if let free = MockingboardCard.slots.first(where: { !taken.contains($0) }) {
+                mockingboards[0].slot = free
+            } else {
+                mockingboards[0].isPlugged = false
+            }
+        }
+        // a host's card keeps its slot
+        for card in [disk, hardDisk, mouse, thunderClock] + mockingboards where hostCards[card.slot]?.isPlugged == true {
+            card.isPlugged = false
+        }
+        recordsPSGWrites = recordsPSG
         placeCards()                            // this machine's cards, with the state's
         expansionSlot = expansionSlots & 1 << (state.expansionSlot ?? 0) != 0 ? state.expansionSlot! : 0
         speakerClicks = state.speakerClicks
@@ -1124,14 +1478,15 @@ public nonisolated final class Apple2Machine {
     // MARK: the language card in flat memory
 
     /// The language card's RAM in `cpu.mem` while it is read and written
-    /// (the selected $D000 bank and $E000-$FFFF; $D0-$FF no I/O pages): the
-    /// CPU reaches it at full speed, and a host reads it there like the rest
+    /// (the selected $D000 bank and $E000-$FFFF; $D0-$FF no I/O pages) and
+    /// is there (not the //e's aux bank without the card): the CPU reaches
+    /// it at full speed, and a host reads it there like the rest
     /// of memory.  Otherwise `languageCard.ram` holds it and the CPU goes
     /// through `read`/`write` (the ROM, or RAM write-protected).  Called after
     /// every switch of the card; a bank switch swaps $D000-$DFFF.
     private func mapLanguageCard() {
         (cardReadsRAM, cardWritesRAM) = (languageCard.readsRAM, languageCard.writesRAM)
-        let flat = cardReadsRAM && cardWritesRAM
+        let flat = cardReadsRAM && cardWritesRAM && !auxLanguageCardMissing
         let bank2 = languageCard.bank2
         if let mapped = mappedBank2 {
             if flat && mapped == bank2 { return }

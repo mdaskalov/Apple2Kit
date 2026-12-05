@@ -46,10 +46,9 @@ public nonisolated struct HardDiskImage: Sendable {
     /// The image file `data`, named `name` (a `.2mg` by its header's "2IMG").
     public init(name: String, data: [UInt8]) throws {
         var offset = 0, length = data.count, locked = false
-        if data.count >= 64, data[0 ..< 4].elementsEqual("2IMG".utf8) {
-            func word(_ i: Int) -> Int { (0 ..< 4).reduce(0) { $0 | Int(data[i + $1]) << (8 * $1) } }
-            (offset, length, locked) = (word(24), word(28), word(16) & 1 << 31 != 0)
-            guard word(12) == 1, offset >= 64, offset + length <= data.count else { throw Problem.not2MGProDOS }
+        if let header = TwoMG(data) {
+            guard header.format == TwoMG.prodosOrder, header.fits(data.count) else { throw Problem.not2MGProDOS }
+            (offset, length, locked) = (header.offset, header.length, header.locked)
         }
         let count = length / Self.blockSize
         guard count >= 1 else { throw Problem.tooSmall }

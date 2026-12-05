@@ -1,8 +1,9 @@
 /// The Disk II controller card with two drives, at the nibble level: the
 /// card's 16 switches ($C0n0-$C0nF, n = slot + 8) move the head, switch the
 /// motor, pick a drive and read or write the disk's nibbles through the data
-/// latch.  In slot 6, always in the machine (`PeripheralCard`); its boot ROM
-/// (P5, `bootROM`) is the machine's ROM page at $Cn00.
+/// latch.  In slot 6 (`slot`) unless it is put in another or taken out
+/// (`Apple2Machine.put`, `PeripheralCard`); its boot ROM (P5, `bootROM`)
+/// is the machine's ROM page at $Cn00, and boots from any slot.
 ///
 /// Timing (Docs/DiskII.md).  A `.woz` is read bit by bit as the disk
 /// turns with the CPU's clock (a bit every 4 cycles, or the image's bit
@@ -335,16 +336,21 @@ public nonisolated final class DiskII: PeripheralCard {
             // formats is as long as on a disk, its end over its first
             // self-sync bytes, and nothing of the track before is left
             // between them (an old address field there, DOS 3.3's INIT
-            // reads it and fails).
+            // reads it and fails).  The time past a nibble's 32 cycles is
+            // 0 bits after it, which a read doesn't see: it collects until
+            // a self-sync FF is stretched, and only that fills whole
+            // nibbles (FFs), in a gap.  Copy II Plus writes the first nibble
+            // of each data field 36 cycles after the prologue; filled there,
+            // the 4 cycles over put an extra nibble in a field now and then.
             writeSpill += now &- latchCycle
+            writeSpill = writeSpill >= DiskII.cyclesPerNibble ? writeSpill - DiskII.cyclesPerNibble : 0
             var extra = 0
-            while writeSpill >= 2 * DiskII.cyclesPerNibble, extra < count {
-                if !d.writeProtected { d.image!.write(lastWritten, halfTrack: d.halfTrack, position: d.position) }
+            while lastWritten == 0xFF, writeSpill >= DiskII.cyclesPerNibble, extra < count {
+                if !d.writeProtected { d.image!.write(0xFF, halfTrack: d.halfTrack, position: d.position) }
                 d.position = (d.position + 1) % count
                 writeSpill -= DiskII.cyclesPerNibble
                 extra += 1
             }
-            writeSpill = writeSpill >= DiskII.cyclesPerNibble ? writeSpill - DiskII.cyclesPerNibble : 0
         } else {
             writeSpill = 0
         }

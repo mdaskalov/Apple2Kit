@@ -86,7 +86,7 @@ public nonisolated final class HardDiskCard: PeripheralCard {
     /// The driver, returned from like RTS with the error in A and the carry
     /// (set: an error); or the boot, which runs the boot block, or goes on
     /// with the slot scan ($FABA, the autostart ROM's next slot down) where
-    /// it came from there, else to slot 6.
+    /// it came from there, else to the Disk II's slot.
     override public func runFirmware(at pc: UInt16, in machine: Apple2Machine) -> Bool {
         let cpu = machine.cpu
         if pc == Entry.driver {
@@ -97,7 +97,7 @@ public nonisolated final class HardDiskCard: PeripheralCard {
         } else if pc == Entry.boot {
             if !boot(cpu, buttonDown: machine.gamePort.button(0)) {
                 let scanning = machine.model != .apple2 && cpu.mem[0] == 0 && cpu.mem[1] == UInt8(Self.rom >> 8)
-                cpu.pc = scanning ? 0xFABA : UInt16(0xC000 | DiskII.slot << 8)
+                cpu.pc = scanning ? 0xFABA : UInt16(0xC000 | machine.disk.slot << 8)
             }
         } else {
             return false

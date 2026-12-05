@@ -54,6 +54,22 @@ extension Apple2Machine {
         var expansionSlot: Int?
         var verticalBlanks: UInt64
         var speakerClicks: Int
+        /// Nil in a state saved before the card was there: out.
+        var mockingboardEnabled: Bool?
+        var mockingboard: MockingboardCard?
+        /// The slots of the cards that move (`Apple2Machine.put`); nil in a
+        /// state saved before they could: the Disk II's 6, the ThunderClock's
+        /// 5, the Mockingboard's the first of 4, 5 and 2 the others left free.
+        var diskIISlot: Int?
+        var thunderClockSlot: Int?
+        var mockingboardSlot: Int?
+        /// Nil in a state saved before there were two: out.
+        var secondMockingboardEnabled: Bool?
+        var secondMockingboard: MockingboardCard?
+        var secondMockingboardSlot: Int?
+        /// The //e's extended 80-column card; nil in a state saved before it
+        /// could be taken out: in.
+        var auxCardEnabled: Bool?
 
         /// Why a state can't be restored.
         public enum Problem: LocalizedError {

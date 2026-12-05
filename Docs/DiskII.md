@@ -209,6 +209,14 @@ Both matter to:
   one, every turn: `I/O ERROR` (on a track depending on where the head
   was, so a second `INIT` often worked). A `.woz` keeps a nibble a
   position with its length in bits (below).
+  Only a sync FF is stretched like that. Time past any other nibble's 32
+  cycles is 0 bits after it, which a read never sees; it is carried on
+  until the next sync FF and filled there. Copy II Plus's formatter
+  writes the first nibble of each data field 36 cycles after the
+  prologue (9 bits). When those 4 cycles were filled where they fell, now
+  and then an extra `96` went into a data field. The fields of sectors 1
+  and 9 failed and the format said `ERROR TRACK $00`, in both its DOS 3.3
+  and ProDOS modes.
 
 ## Writing
 
@@ -241,6 +249,8 @@ CRC is written. A `.woz` whose INFO says write protected stays so: DOS says
 DOS 3.3's `SAVE` checked: boot, save a program, save the image, boot it,
 `LOAD` and `RUN`. The VTOC bitmap, catalog, T/S list and data sector were
 all written as DOS does it (`dsk.py catalog`/`list` read them back).
+Copy II Plus 7.2's *Format Disk* (on the ProDOS 2.4.1 disk), DOS 3.3 and
+ProDOS, checked on a blank disk in drive 2 (`--save-disk2`, then `dsk.py`).
 DOS 3.3's `INIT HELLO` checked on an all‑zero `.dsk` from several head
 positions: all 35 tracks of 16 sectors (none left over), the VTOC with
 496 free sectors, HELLO in the catalog (`Data/headless.sh`, then
