@@ -54,3 +54,26 @@ Two Applesoft programs to paste in (DOS 3.3, ProDOS's BASIC.SYSTEM, or no disk):
 - `noslotclock.bas` opens a No-Slot Clock (under the //e's $C300 ROM, the ][+'s $F800 ROM) with NS.CLOCK.SYSTEM's pattern and reads its 8 BCD bytes, the year included.
 
 Under ProDOS both then say whether ProDOS has a clock driver ($BF06 a JMP) and print the date from GET_TIME. ProDOS finds the ThunderClock by itself; the No-Slot Clock needs a driver on the boot disk, so without one ProDOS's date stays 0. `NS.CLOCK.SYSTEM` is one: it is in a2stuff's ProDOS drivers, [https://github.com/a2stuff/prodos-drivers](https://github.com/a2stuff/prodos-drivers) (the *Releases* have a disk image, `prodos-drivers.po`). Copy it to the boot disk as the first `.SYSTEM` file; it installs the driver and starts the next one (`BASIC.SYSTEM`).
+
+# Mockingboard check
+
+`mockingboard.bas` (paste it in and type `RUN`, no disk needed) checks
+both VIA timers in slots 4 and 5 and plays the classic iMac startup
+chord. Apple describes it as F♯ major tuned about 30 cents flat. [Apple’s trademark filing and recording](https://ised-isde.canada.ca/cipo/trademark-search/1586637?lang=eng)
+
+The program follows Andrew Wrangell’s piano arrangement, with three
+successive roots under the third and fifth. It uses the bass register
+of dylanjwlee’s F-major score, transposed into F♯. The result is F♯1,
+F♯2, F♯3, A♯3 and C♯4. [Wrangell’s piano tutorial](https://www.youtube.com/watch?v=VEeSEO3ypjo&t=6s) [Written arrangement](https://musescore.com/user/70018921/scores/15093868)
+
+One board plays the bass on the left and the upper notes on the right,
+with F♯3 in both channels. A second board doubles the parts on opposite
+sides with a shorter decay.
+
+`mockingboard-test.bas` (paste it in) takes the Mockingboard C in slot 4,
+and a second one in slot 5 if there is one, and plays their parts one by
+one, naming each on the screen: each card's six voices alone (SLOT 4 LEFT
+A, B, C, RIGHT A, B, C: the first chip on the left), noise on all chips,
+each card's envelope (a triangle on its left A) and a chord fading out –
+six voices, or twelve with two cards (slot 4 C‑E‑G, slot 5 G‑B‑D). It
+stops at once if slot 4's timer doesn't run (no card there).
