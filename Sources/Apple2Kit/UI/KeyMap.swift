@@ -1,5 +1,6 @@
 #if canImport(AppKit)
 import AppKit
+import Carbon
 #endif
 #if canImport(UIKit)
 import UIKit
@@ -43,8 +44,32 @@ enum KeyMap {
         case 48: return tab
         default: break
         }
-        return ascii(characters: event.characters, ignoringModifiers: event.charactersIgnoringModifiers,
+        return ascii(characters: characters(for: event) ?? event.characters,
+                     ignoringModifiers: event.charactersIgnoringModifiers,
                      control: flags.contains(.control), lowercase: lowercase)
+    }
+
+    /// The key's character on the current layout with its dead keys off: a
+    /// dead key types itself (~ is ⌥N, ` and ^ are dead on German layouts;
+    /// the event has no characters for them) and leaves the next key alone.
+    /// nil: the layout has no key data.
+    private static func characters(for event: NSEvent) -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let layout = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        let flags = event.modifierFlags
+        var modifiers = 0
+        if flags.contains(.shift) { modifiers |= shiftKey }
+        if flags.contains(.option) { modifiers |= optionKey }
+        if flags.contains(.capsLock) { modifiers |= alphaLock }
+        var deadKeys: UInt32 = 0, length = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        let status = layout.withUnsafeBytes { bytes in
+            UCKeyTranslate(bytes.baseAddress!.assumingMemoryBound(to: UCKeyboardLayout.self), event.keyCode,
+                           UInt16(kUCKeyActionDown), UInt32(modifiers >> 8) & 0xFF, UInt32(LMGetKbdType()),
+                           OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeys, chars.count, &length, &chars)
+        }
+        return status == noErr && length > 0 ? String(utf16CodeUnits: chars, count: length) : nil
     }
 
     /// The left and right ⌥ as the push buttons 0 and 1 (open and solid
