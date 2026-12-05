@@ -10,7 +10,7 @@ Emulator.md). The aim is simple and readable code, not perfect rendering.
 | Document | Contents |
 |---|---|
 | [../README.md](../README.md) | using the package: the model, the view, an example |
-| [Hardware.md](Hardware.md) | the machine as emulated: memory map, ROMs, soft switches, cards, language card, keyboard, game I/O, the clocks, the mouse, the display's memory and character codes |
+| [Hardware.md](Hardware.md) | the machine as emulated: memory map, ROMs, soft switches, cards, language card, keyboard, game I/O, the clocks, the mouse, the Mockingboard, the display's memory and character codes |
 | [DiskII.md](DiskII.md) | the Disk II: switches, stepper, the nibble track, 6‑and‑2, sector orders, image formats, the timing model and why, writing |
 | [HardDisk.md](HardDisk.md) | the hard disk controller: its ROM page, the boot and the slot scan, ProDOS's block driver, `.hdv`/`.2mg`, writing in place |
 | [Emulator.md](Emulator.md) | the code: files, the MOS6502 package, the run loop, sound, inputs, binaries, the headless runner, how to add things (bit‑level timing) |
@@ -23,7 +23,8 @@ Emulator.md). The aim is simple and readable code, not perfect rendering.
 * **Machines:** Apple ][+ (Applesoft, autostart ROM) and Apple ][ (Integer
   BASIC, original monitor), 48K + 16K language card, NMOS 6502 at
   1.020484 MHz. Apple //e, unenhanced (6502) and enhanced (65C02), with
-  128K (an extended 80‑column card: aux memory, 80 columns), lower case,
+  128K (an extended 80‑column card: aux memory, 80 columns; it comes out
+  for a 64K //e), lower case,
   the enhanced //e's MouseText, its firmware (Hardware.md, *The //e*).
 * **Disk II** in slot 6, two drives: `.dsk`/`.do`/`.po` (sector order
   detected), `.nib` and `.woz` (WOZ 1 and 2; saved as WOZ2). Reading and
@@ -34,11 +35,14 @@ Emulator.md). The aim is simple and readable code, not perfect rendering.
   the CPU's clock; a `.woz` is read bit by bit through the card's
   sequencer, at its bit timing, with bit slips and weak bits (DiskII.md,
   *Timing*).
-* **Cards** (Sources/Apple2Kit/Peripheral/, `PeripheralCard`s, each in
-  its slot, plugged in or out: Hardware.md, *Cards*): the language card (0,
+* **Cards** (Sources/Apple2Kit/Peripheral/, `PeripheralCard`s, put in
+  slots by kind, `CardKind`: Hardware.md, *Cards*): the language card (0,
   out on the ][/][+ only), a mouse card (4; Hardware.md, *Mouse*), a
-  ThunderClock Plus (5, with its ROM: ProDOS dates files; Hardware.md,
-  *Clocks*), the Disk II (6) and a hard disk controller with two drives (7; HardDisk.md):
+  ThunderClock Plus (any slot, 5 usually, with its ROM: ProDOS dates files; Hardware.md,
+  *Clocks*), two Mockingboards (any slots; switched on, one in 4, or 5
+  with the mouse in, or 2 with the ThunderClock in too: two 6522s and two
+  AY‑3‑8913s each, in stereo, their timers' interrupts; Hardware.md,
+  *Mockingboard*), the Disk II (6, or any slot) and a hard disk controller with two drives (7; HardDisk.md):
   a ProDOS block device for `.hdv`/`.po`/`.2mg` images of up to 32 MB,
   drive 1 booted before the floppy, written in place, blank ones made.
   A No‑Slot Clock under the ROM, for a program with its own driver.

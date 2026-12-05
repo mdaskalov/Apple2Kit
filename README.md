@@ -2,7 +2,8 @@
 
 An Apple ][ / ][+ / //e / enhanced //e emulator as a Swift package, for
 SwiftUI apps on macOS 14, iOS/iPadOS 17, tvOS 17, watchOS 10 and visionOS 1
-or later: 48K + language card (the //e: 128K, an extended 80‑column card),
+or later: 48K + language card (the //e: 128K, an extended 80‑column card,
+to take out),
 Disk II (`.dsk`, `.do`, `.po`, `.nib`, `.woz`, read and write), text (40 and 80
 columns), lo‑res, hi‑res, double lo‑res and double hi‑res, the speaker, the
 keyboard. The CPU is the `MOS6502` package
@@ -68,12 +69,16 @@ switches, drives, cards – with no clock, sound or UI, also used headless.
 * `Apple2(model: .apple2Plus / .apple2 / .apple2e / .apple2eEnhanced, roms: .bundle / .directory(url) / .none)`:
   the machine as the app runs it. `restart()`
   (power cycle: boots drive 1), `startBASIC()`, `reset()` (Ctrl‑RESET),
+  `resetToMonitor()` (RESET into the monitor past the reset vector, the PC kept for `L` and `G`),
   `togglePause()`, `step()`; `insert` / `eject` for disks (write‑protected, `setWriteProtected(_:drive:)`;
   unprotected, written into their files: `flushDisks()`), `diskFileData` for a copy;
-  `cards` and `plug(_:_:)` / `pluggedCards` plug the cards in or out, each
-  in its slot (the language card, 0; the mouse card, 4; the Disk II, 6; the
-  hard disk controller, 7; also `mouse`, `hardDisk`, `diskII`,
-  `languageCard`; [Docs/Hardware.md](Docs/Hardware.md), *Cards*);
+  `slots` (what a menu shows of slots 1‑7: the card, the `choices`),
+  `put(_:inSlot:)` and `cardSlots` (the layout, by `CardKind`) put the
+  cards in: the Disk II (6 at first, any slot), the mouse card (4), the
+  hard disk controller (7), the ThunderClock and two Mockingboards (any
+  slot); `languageCard` (0); also the switches `mouse`, `hardDisk`,
+  `diskII`, `thunderClock`, `mockingboard`
+  ([Docs/Hardware.md](Docs/Hardware.md), *Cards*);
   `attachHardDisk(url, drive:, boot:)` / `newHardDisk(at:blocks:drive:)` /
   `detachHardDisk(drive:)` the hard disks' `.hdv`/`.po`/`.2mg` images in its
   two drives, written in place ([Docs/HardDisk.md](Docs/HardDisk.md));
@@ -106,8 +111,10 @@ switches, drives, cards – with no clock, sound or UI, also used headless.
   `HiresScreen` in a `Screen.Style`; the colours as `Screen.RGB`, sRGB,
   converted once into `Screen.colorSpace`, which a host sets to its
   display's so images show without a conversion each frame),
-  `SpeakerRenderer` / `SpeakerStream` (clicks → samples) and `SoundPlayer`
-  (streamed clicks, or a whole sound's samples).
+  `SpeakerRenderer` / `SpeakerStream` (clicks → samples), `PSGRenderer` /
+  `MockingboardStream` (the Mockingboards' register writes → stereo
+  samples) and `SoundPlayer` (streamed clicks and writes, or a whole
+  sound's samples).
 * A host's machine: `Apple2Machine(model:, rom: nil, diskROM: nil)` (or
   `roms: .none`) has no ROMs (the language card's RAM always read and
   written, $C080‑$C08F pick the bank; the text page starts blank); `load(memory:languageCard:)` fills it; `insert(_:slot:)` puts a

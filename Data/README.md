@@ -14,6 +14,19 @@ working copy) if set. The ROMs: `--roms DIR`, `$APPLE2_ROMS`, else
 | `dis6502.py` | 6502 disassembler: `dis6502.py FILE START END [BASE]` |
 | `hexdump.py` | hex dump with the Apple text column: `hexdump.py FILE START END [BASE]` |
 | `hires.py` | hi‑res page → PNG: `hires.py MEM.bin OUT.png [2000\|4000]`; also `row_addr`, `write_png` |
+| `chime_analysis.py` | measure the Mac startup chime's volume and pitch peaks from a 16-bit PCM WAV |
+| `ultima5music.py` | a Mockingboard test disk from Ultima V's program disk (side 1): boots straight into the game's music player, its setup (MUPARMS: card type by slot) on the disk itself, preset from `SLOT=TYPE` arguments (default `4=3`, a Mockingboard C in slot 4; `4=3 5=3` two of them). Needs a 128K //e: without, the game hides its music and the player loops beeping |
+
+## chime_analysis.py
+
+Download the reference MP3 from Apple's trademark filing. On macOS,
+convert it to PCM and run the analysis from this folder.
+[Apple’s trademark filing and recording](https://ised-isde.canada.ca/cipo/trademark-search/1586637?lang=eng)
+
+```sh
+afconvert -f WAVE -d LEI16 1586637.mp3 chime.wav
+python3 chime_analysis.py chime.wav
+```
 
 ## headless.sh
 
@@ -26,8 +39,14 @@ working copy) if set. The ROMs: `--roms DIR`, `$APPLE2_ROMS`, else
                                written in memory only) in its drive 1 / 2; drive 1 boots first at --power
   --blank-hdd2 BLOCKS          the controller, a blank (never formatted) image of BLOCKS in its drive 2
   --no-language-card           the ][ / ][+ without its language card (48K)
+  --no-aux-card                the //e without its extended 80-column card (64K)
   --no-disk-card               no Disk II card in slot 6
   --thunderclock               a ThunderClock Plus in slot 5 (needs ThunderClockPlus.rom)
+  --mouse                      a mouse card in slot 4
+  --mockingboard               a Mockingboard in slot 4 (5 with --mouse, 2 with --thunderclock as well;
+                               put the others in first)
+  --slot N KIND                put a card in slot N (1-7), the one there out: diskII, hardDisk, mouse,
+                               thunderClock, mockingboard (two of them), or empty; a single card moves
   --nsc                        a No-Slot Clock under the ROM (needs a driver: NS.CLOCK.SYSTEM, Docs/Hardware.md "Clocks")
   --date 'YYYY-MM-DD HH:MM:SS' the clocks' time, from now on (else the host's)
   --prodos-date                print ProDOS's date and time ($BF90-$BF93)
@@ -42,8 +61,11 @@ working copy) if set. The ROMs: `--roms DIR`, `$APPLE2_ROMS`, else
   --style color|filled|mono    how --png colours the screen (default color)
   --png PATH                   write the display as a PNG (560 x 384)
   --wav PATH                   write the speaker since the start (or the last --wav) as a WAV
+  --mb-wav PATH                write the Mockingboards since the first write (or the last --mb-wav)
+                               as a stereo WAV
   --dump PATH                  write the 64K memory (and PATH.lc: the language card's 16K)
   --save-disk PATH             write drive 1's image with what was written to it
+  --save-disk2 PATH            the same for drive 2
   --nib PATH                   write drive 1's nibble tracks as a .nib
 ```
 
@@ -58,6 +80,16 @@ speed are printed at the end. Examples:
 ./headless.sh --disk game.dsk --power --run 12 --status --png /tmp/game.png \
     --style filled --png /tmp/game_filled.png --style mono --png /tmp/game_mono.png
 ./headless.sh --run 1 --wav /tmp/beep.wav --type 'PRINT CHR$(7)\n' --wav /tmp/bell.wav   # the speaker
+# six-voice Macintosh startup chord with a Mockingboard in slot 5 and the mouse in slot 4
+./headless.sh --mouse --mockingboard --basic --run 1 \
+    --type "$(cat ../Playground/mockingboard.bas)
+RUN
+" --run 6 --mb-wav /tmp/chord.wav
+# twelve-voice Macintosh startup chord with Mockingboards in slots 4 and 5
+./headless.sh --slot 4 mockingboard --slot 5 mockingboard --basic \
+    --run 1 --type "$(cat ../Playground/mockingboard.bas)
+RUN
+" --run 6 --mb-wav /tmp/two.wav
 ./headless.sh --disk game.dsk --power --run 20 --dump /tmp/mem.bin && \
     python3 dis6502.py /tmp/mem.bin 0800 0900                    # look at its code
 # the date ProDOS reads from the ThunderClock as it boots

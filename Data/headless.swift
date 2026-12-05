@@ -18,8 +18,14 @@ struct Headless {
                                    written in memory only) in its drive 1 / 2; drive 1 boots first at --power
       --blank-hdd2 BLOCKS          the controller, a blank (never formatted) image of BLOCKS in its drive 2
       --no-language-card           the ][ / ][+ without its language card (48K)
+      --no-aux-card                the //e without its extended 80-column card (64K)
       --no-disk-card               no Disk II card in slot 6
       --thunderclock               a ThunderClock Plus in slot 5 (needs ThunderClockPlus.rom)
+      --mouse                      a mouse card in slot 4
+      --mockingboard               a Mockingboard in slot 4 (5 with --mouse, 2 with --thunderclock as well;
+                                   put the others in first)
+      --slot N KIND                put a card in slot N (1-7), the one there out: diskII, hardDisk, mouse,
+                                   thunderClock, mockingboard (two of them), or empty; a single card moves
       --nsc                        a No-Slot Clock under the ROM (needs a driver: NS.CLOCK.SYSTEM)
       --date 'YYYY-MM-DD HH:MM:SS' the clocks' time, from now on (else the host's)
       --prodos-date                print ProDOS's date and time ($BF90-$BF93)
@@ -34,8 +40,11 @@ struct Headless {
       --style color|filled|mono    how --png colours the screen (default color)
       --png PATH                   write the display as a PNG (560 x 384)
       --wav PATH                   write the speaker since the start (or the last --wav) as a WAV
+      --mb-wav PATH                write the Mockingboard since its first write (or the last --mb-wav)
+                                   as a stereo WAV
       --dump PATH                  write the 64K memory (and PATH.lc: the language card's 16K)
       --save-disk PATH             write drive 1's image with what was written to it
+      --save-disk2 PATH            the same for drive 2
       --nib PATH                   write drive 1's nibble tracks as a .nib
     The machine powers on at the first action; the screen is printed at the end.
     """
@@ -57,8 +66,10 @@ struct Headless {
         let machine: Apple2Machine
         do { machine = try ROMs.machine(model, roms: .directory(romDir)) } catch { fail("\(error.localizedDescription)") }
         machine.clicks = []
+        machine.recordsPSGWrites = true
         var style = Screen.Style.color
         var speaker = SpeakerStream()
+        var mockingboard = MockingboardStream()
         let start = Date()
         var emulated = 0.0
         func run(_ seconds: Double, until done: () -> Bool = { false }) {
@@ -119,10 +130,25 @@ struct Headless {
                 machine.hardDiskEnabled = true
                 machine.attachHardDisk(HardDiskImage.blank(blocks: blocks), drive: 1)
             case "--no-language-card": machine.languageCardEnabled = false
+            case "--no-aux-card": machine.auxCardEnabled = false
             case "--no-disk-card": machine.diskIIEnabled = false
             case "--thunderclock":
                 guard machine.thunderClock.rom != nil else { fail("--thunderclock: no ThunderClockPlus.rom in the ROMs") }
                 machine.thunderClockEnabled = true
+            case "--mouse": machine.mouseEnabled = true
+            case "--mockingboard":
+                machine.mockingboardEnabled = true
+                guard machine.mockingboardEnabled else { fail("--mockingboard: no free slot (4, 5, 2)") }
+                print("Mockingboard in slot \(machine.mockingboard.slot)")
+            case "--slot":
+                guard let slot = Int(value()), (1 ... 7).contains(slot) else { fail("--slot 1-7 KIND") }
+                let name = value()
+                guard name == "empty" || CardKind(rawValue: name) != nil else {
+                    fail("--slot \(slot): " + (CardKind.allCases.map(\.rawValue) + ["empty"]).joined(separator: ", "))
+                }
+                let kind = CardKind(rawValue: name)
+                guard machine.put(kind, inSlot: slot) else { fail("--slot \(slot) \(name): it can't go there") }
+                print("slot \(slot): \(kind?.name ?? "empty")")
             case "--nsc": machine.noSlotClockEnabled = true
             case "--date":
                 let f = DateFormatter()
@@ -171,18 +197,25 @@ struct Headless {
                 let samples = speaker.samples(clicks, upTo: machine.cpu.cycles, quiet: true)
                 writeWAV(samples, to: path)
                 print("speaker -> \(path) (\(clicks.count) clicks, \(String(format: "%.2f", Double(samples.count) / Double(SpeakerRenderer.sampleRate))) s)")
+            case "--mb-wav":
+                let path = value()
+                let writes = machine.takePSGWrites()
+                let samples = mockingboard.samples(writes, upTo: machine.cpu.cycles, quiet: true, lead: 0)
+                writeWAV(samples, channels: 2, to: path)
+                print("Mockingboard -> \(path) (\(writes.count) writes, \(String(format: "%.2f", Double(samples.count / 2) / Double(MockingboardStream.sampleRate))) s)")
             case "--dump":
                 let path = value()
                 try? Data(machine.cpu.mem).write(to: URL(fileURLWithPath: path))
                 try? Data(machine.languageCardRAM).write(to: URL(fileURLWithPath: path + ".lc"))
                 print("memory -> \(path), \(path).lc")
-            case "--save-disk":
+            case "--save-disk", "--save-disk2":
                 let path = value()
-                guard var image = machine.disk.eject(drive: 0) else { fail("no disk in drive 1") }
+                let n = action == "--save-disk" ? 0 : 1
+                guard var image = machine.disk.eject(drive: n) else { fail("no disk in drive \(n + 1)") }
                 let written = image.dirtyTracks.sorted()
                 try? Data(image.fileData()).write(to: URL(fileURLWithPath: path))
-                machine.disk.insert(image, drive: 0)
-                print("drive 1 -> \(path) (tracks written: \(written))")
+                machine.disk.insert(image, drive: n)
+                print("drive \(n + 1) -> \(path) (tracks written: \(written))")
             case "--nib":
                 let path = value()
                 guard let image = machine.disk.drives[0].image else { fail("no disk in drive 1") }
@@ -224,14 +257,15 @@ struct Headless {
         print("screen -> \(path)")
     }
 
-    /// Mono 16-bit PCM at `SpeakerRenderer.sampleRate`.
-    static func writeWAV(_ samples: [Float], to path: String) {
+    /// 16-bit PCM at `SpeakerRenderer.sampleRate`: mono, or `channels`
+    /// interleaved in `samples`.
+    static func writeWAV(_ samples: [Float], channels: Int = 1, to path: String) {
         var data = Data()
         func le<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
-        let rate = UInt32(SpeakerRenderer.sampleRate), bytes = UInt32(samples.count * 2)
+        let rate = UInt32(SpeakerRenderer.sampleRate), bytes = UInt32(samples.count * 2), frame = UInt16(2 * channels)
         data.append(contentsOf: Array("RIFF".utf8)); le(36 + bytes)
-        data.append(contentsOf: Array("WAVEfmt ".utf8)); le(UInt32(16)); le(UInt16(1)); le(UInt16(1))
-        le(rate); le(rate * 2); le(UInt16(2)); le(UInt16(16))
+        data.append(contentsOf: Array("WAVEfmt ".utf8)); le(UInt32(16)); le(UInt16(1)); le(UInt16(channels))
+        le(rate); le(rate * UInt32(frame)); le(frame); le(UInt16(16))
         data.append(contentsOf: Array("data".utf8)); le(bytes)
         for s in samples { le(Int16(max(-1, min(1, s)) * 32767)) }
         do { try data.write(to: URL(fileURLWithPath: path)) } catch { fail("can't write \(path)") }
