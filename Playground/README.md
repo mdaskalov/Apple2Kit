@@ -19,7 +19,7 @@ Run this from the repository root to assemble `dhgr.s` into an installable binar
 python3 Playground/build-dhgr.py
 ```
 
-In Apple2Emu, choose **Load Binary…** (`⌘L`) and select the generated file (DHGR%230661C0.bin). Leave the address field blank so the filename supplies `$61C0`. Then enter `CALL 25024` at the Applesoft prompt.
+In Apple2, choose **Load Binary…** (`⌘L`) and select the generated file (DHGR%230661C0.bin). Leave the address field blank so the filename supplies `$61C0`. Then enter `CALL 25024` at the Applesoft prompt.
 
 For a disk-based setup, import the file as `DHGR` with binary file type and load address `$61C0`. Enter `BLOAD DHGR` and then `CALL 25024`.
 
