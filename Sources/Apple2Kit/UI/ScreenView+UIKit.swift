@@ -438,6 +438,11 @@ final class ScreenUIView: UIView, UIKeyInput {
                 let button = UIButton(configuration: .gray())
                 button.configurationUpdateHandler = { button in
                     var config = button.isSelected ? UIButton.Configuration.filled() : .gray()
+                    if !button.isSelected {
+                        // As frosted as the keyboard, not a see-through gray.
+                        config.background.backgroundColor = .clear
+                        config.background.visualEffect = UIBlurEffect(style: .systemThickMaterial)
+                    }
                     config.image = UIImage(systemName: key.symbol)
                     config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 14,
                                                                                               weight: .medium)
