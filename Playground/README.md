@@ -77,3 +77,19 @@ A, B, C, RIGHT A, B, C: the first chip on the left), noise on all chips,
 each card's envelope (a triangle on its left A) and a chord fading out –
 six voices, or twelve with two cards (slot 4 C‑E‑G, slot 5 G‑B‑D). It
 stops at once if slot 4's timer doesn't run (no card there).
+
+## Microsoft BASIC 1.1 for the Apple II
+
+BASIC-M6502%23060800.bin is an
+8,318-byte RAM build of Microsoft's 6502 BASIC 1.1 for the Apple II
+(`REALIO=4`)from [Historical Microsoft BASIC-M6502 repository](https://github.com/microsoft/BASIC-M6502)
+
+The filename tag `#060800`
+specifies binary file type `$06` and load address `$0800`. Apple2Kit starts
+the interpreter at that address.
+
+To run enter `BRUN BASIC-M6502` (or `BLOAD BASIC-M6502` and `CALL 2048`)
+at the Applesoft prompt.
+
+Once started, press Return at both `MEMORY SIZE?` and `TERMINAL WIDTH?` to accept the defaults. At `APPLE BASIC V1.1` and `OK`, enter `PRINT 2+2` to see `4`.
+
