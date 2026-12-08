@@ -223,7 +223,8 @@ the message.
   cleared first unless `cls: false`. `cls()` fills it with spaces. It shows
   while the screen is in text mode (as at power‑on).
 * Binaries: `load(url, at:, run:)` / `load(bytes, at:, run:)`, as DOS's
-  `BRUN`: the bytes into `cpu.mem` (up to $BFFF), then with `run` PC at the
+  `BRUN`: the bytes into `cpu.mem` (up to $BFFF; without ROMs up to $FFFF,
+  $D000‑$FFFF into the RAM in the ROM's place, $C000‑$CFFF left out), then with `run` PC at the
   address, the machine otherwise as it is (no BASIC, nothing typed). On
   the stack goes a return to the monitor ($FF69 − 1), so a program ending
   in RTS lands at the `*` prompt. A machine that hasn't run yet (under
@@ -231,8 +232,9 @@ the message.
   screen and the I/O hooks (COUT at $36) are set up. The ROM stays in
   any case: programs call it, and the CPU's vectors are there. Without
   ROMs (`roms: .none`) there is no start‑up: memory stays as it is (text
-  printed before shows), and an RTS at the end goes to $FF69, which is
-  RAM. Without an
+  printed before shows), and an RTS at the end goes to $FF69, in the RAM
+  in the ROM's place: a ROM image loaded at $D000 (`run: false`) runs
+  from its RESET vector after `powerOn`. Without an
   address `load(url)` takes `#06XXXX` from the file's name
   (`loadAddress(in:)`, what `dsk.py extract` writes), else $0800. An
   AppleSingle file (`AppleSingle`: Apple's header, as cc65 writes a

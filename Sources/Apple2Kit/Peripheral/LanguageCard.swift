@@ -12,24 +12,19 @@ public nonisolated final class LanguageCard: PeripheralCard, Codable {
 
     /// $0000: $D000 bank 1, $1000: $D000 bank 2, $2000: $E000-$FFFF.
     var ram = [UInt8](repeating: 0, count: 0x4000)
-    /// No ROM behind it: always read and written, the switches pick the bank only.
-    let ramOnly: Bool
-    public private(set) var readsRAM: Bool
+    public private(set) var readsRAM = false
     public private(set) var writesRAM = true
     public private(set) var bank2 = true
     /// An odd switch was read: a second read in a row enables writing.
     private var preWrite = false
 
-    init(ramOnly: Bool) {
-        self.ramOnly = ramOnly
-        readsRAM = ramOnly
-    }
+    override init() {}
 
     override public var name: String { "Language Card" }
 
-    /// As after RESET: read ROM (with none: RAM), write RAM, bank 2.
+    /// As after RESET: read ROM, write RAM, bank 2.
     override public func reset() {
-        readsRAM = ramOnly
+        readsRAM = false
         writesRAM = true
         bank2 = true
         preWrite = false
@@ -46,7 +41,6 @@ public nonisolated final class LanguageCard: PeripheralCard, Codable {
     /// (The machine maps the RAM after it.)
     override public func access(_ n: Int, write: Bool, value: UInt8, cycles: UInt64) -> UInt8 {
         bank2 = n & 8 == 0
-        guard !ramOnly else { return 0 }
         readsRAM = n & 1 == n >> 1 & 1
         if n & 1 != 0 {
             if !write && preWrite { writesRAM = true }
@@ -59,7 +53,7 @@ public nonisolated final class LanguageCard: PeripheralCard, Codable {
     }
 
     override public func copy() -> LanguageCard {
-        let c = LanguageCard(ramOnly: ramOnly)
+        let c = LanguageCard()
         (c.ram, c.readsRAM, c.writesRAM, c.bank2, c.preWrite) = (ram, readsRAM, writesRAM, bank2, preWrite)
         return c
     }
@@ -76,13 +70,12 @@ public nonisolated final class LanguageCard: PeripheralCard, Codable {
     // MARK: a saved state (`Apple2Machine.State`): the RAM as `Data`
 
     private enum CodingKeys: String, CodingKey {
-        case ram, ramOnly, readsRAM, writesRAM, bank2, preWrite
+        case ram, readsRAM, writesRAM, bank2, preWrite
     }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ram = [UInt8](try c.decode(Data.self, forKey: .ram))
-        ramOnly = try c.decode(Bool.self, forKey: .ramOnly)
         readsRAM = try c.decode(Bool.self, forKey: .readsRAM)
         writesRAM = try c.decode(Bool.self, forKey: .writesRAM)
         bank2 = try c.decode(Bool.self, forKey: .bank2)
@@ -92,7 +85,6 @@ public nonisolated final class LanguageCard: PeripheralCard, Codable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(Data(ram), forKey: .ram)
-        try c.encode(ramOnly, forKey: .ramOnly)
         try c.encode(readsRAM, forKey: .readsRAM)
         try c.encode(writesRAM, forKey: .writesRAM)
         try c.encode(bank2, forKey: .bank2)

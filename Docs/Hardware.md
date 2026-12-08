@@ -20,7 +20,7 @@ the cards in `Sources/Apple2Kit/Peripheral/`.
 | $C000‑$C0FF | soft switches, slot I/O | `io` |
 | $C100‑$C7FF | slot ROMs: $C600 (Disk II boot ROM) and the cards' (`insert`, their page in `cpu.mem`), the rest reads 0; the Mockingboard's VIAs in place of a ROM (`PeripheralCard.pageAccess`) | `read`/`write` |
 | $C800‑$CFFF | slots' shared ROM: the expansion ROM (`PeripheralCard.expansionROM`, the ThunderClock's) of the card whose $Cn00‑$CnFF was read or written last, until $CFFF is; else 0 | `read` |
-| $D000‑$FFFF | ROM (12K), or the language card's RAM | `read`/`write`, `LanguageCard`; RAM read and written: `cpu.mem` |
+| $D000‑$FFFF | ROM (12K; without ROMs RAM in its place), or the language card's RAM | `read`/`write`, `LanguageCard`; the card's RAM read and written: `cpu.mem` |
 
 The `MOS6502` CPU has a flat 64K `mem`. Every page from $C0 up is one of its
 *I/O pages* (`cpu.ioPages`): reads and writes there go through
@@ -30,8 +30,13 @@ RAM – but while the language card's RAM is read and written, it lies in
 a bank switch swaps $D000‑$DFFF) and $D0‑$FF are no I/O pages: code in the
 card's RAM runs as fast as below $C000, and a host reads it in place.
 Without ROMs (`Apple2Machine(model:, rom: nil, diskROM: nil)`, `ROMs.Source.none`, a host's machine)
-it always is, and power‑on fills the text page with spaces ($A0), not
-zeros (inverse `@`).  A host's own switches go first (`ioHook`). Below $C000 nothing is in the way: the hot path (zero page, stack,
+12K of RAM stands in the ROM's place: read where the ROM would be, and
+written there too (a write that also goes to the card's RAM, when that is
+write-enabled, goes to both). The language card switches over it as
+usual, and the ][/][+'s comes out as usual. `writeROM` fills it,
+`romContents` reads it, and power‑on and RESET keep it, as they would a
+ROM, so a ROM image loaded there runs and can be changed while it runs.
+Power‑on fills the text page with spaces ($A0), not zeros (inverse `@`).  A host's own switches go first (`ioHook`). Below $C000 nothing is in the way: the hot path (zero page, stack,
 program code in RAM) is a plain array access. Code running in ROM (BASIC,
 the monitor) goes through a closure on every fetch. That is fast enough
 (about 100× real time in a release build).
@@ -113,7 +118,7 @@ power‑on and RESET, and a `copy` for `Apple2Machine.copy`.
 
 | Kind (`CardKind`) | Card | How many | Slots | Usual slot (the switch) | At first | Out |
 |---|---|---|---|---|---|---|
-| – | `LanguageCard` | 1 | 0 | 0 (`languageCardEnabled`) | in | the ][/][+ only (the //e's is built in, a machine without ROM keeps it): 48K, the ROM at $D000‑$FFFF, $C080‑$C08F nothing – ProDOS says *REQUIRES 64K* |
+| – | `LanguageCard` | 1 | 0 | 0 (`languageCardEnabled`) | in | the ][/][+ only (the //e's is built in): 48K, the ROM at $D000‑$FFFF, $C080‑$C08F nothing – ProDOS says *REQUIRES 64K* |
 | `diskII` | `DiskII` | 1 | 1‑7 | 6 (`diskIIEnabled`) | in | nothing boots from it, its switches read 0; the disks stay in the drives (`Apple2` ejects them) |
 | `hardDisk` | `HardDiskCard` | 1 | 7 | 7 (`hardDiskEnabled`) | out | its images stay attached (`Apple2` detaches them) |
 | `mouse` | `MouseCard` | 1 | 4 | 4 (`mouseEnabled`) | out | |

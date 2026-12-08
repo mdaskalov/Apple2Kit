@@ -149,7 +149,7 @@ import Testing
         let handler: [UInt8] = [0x20, 0x81, 0xC4, 0xE6, 0x10, 0x40]                     // JSR SERVEMOUSE INC $10 RTI
         m.cpu.mem.replaceSubrange(0x200 ..< 0x200 + program.count, with: program)
         m.cpu.mem.replaceSubrange(0x300 ..< 0x300 + handler.count, with: handler)
-        (m.cpu.mem[0xFFFE], m.cpu.mem[0xFFFF]) = (0x00, 0x03)
+        m.writeROM([0x00, 0x03], at: 0xFFFE)                // the IRQ vector
         (m.cpu.pc, m.cpu.cycles, m.cpu.sp) = (0x200, 0, 0xFF)
         try m.run(cycles: 2 * Apple2Machine.cyclesPerFrame)
         #expect(m.cpu.mem[0x10] == 2)

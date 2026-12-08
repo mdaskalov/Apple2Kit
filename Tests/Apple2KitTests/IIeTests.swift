@@ -57,7 +57,8 @@ import Testing
     @Test func altZPSwapsTheStackAndTheLanguageCard() {
         let m = iie()
         m.cpu.write(0x01FF, 0x42)
-        m.cpu.write(0xD000, 0x05)                           // no ROM: the card is RAM
+        _ = m.cpu.read(0xC083); _ = m.cpu.read(0xC083)      // the card's RAM, read and written
+        m.cpu.write(0xD000, 0x05)
         set(m, 0xC009)                                      // ALTZP
         #expect(m.cpu.mem[0x1FF] == 0 && m.cpu.read(0xD000) == 0)
         m.cpu.write(0xD000, 0x06)

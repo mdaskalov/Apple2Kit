@@ -58,7 +58,7 @@ struct CardTests {
         m.languageCardEnabled = false
         #expect(m.languageCardEnabled && m.slots[0] === m.languageCard)
         let host = Apple2Machine(model: .apple2Plus, rom: nil, diskROM: nil)
-        #expect(!host.canUnplug(host.languageCard))  // its RAM is in the ROM's place
+        #expect(host.canUnplug(host.languageCard))   // RAM in the ROM's place, the card over it
     }
 
     /// Without its extended 80-column card the //e has 64K: aux memory (and
@@ -233,7 +233,7 @@ struct CardTests {
     /// `Apple2`: the slots for a menu, the cards put as chosen, kept across a model switch.
     @Test func putAsChosen() {
         let apple = Apple2(roms: .none)
-        #expect(apple.cardSlots == [6: .diskII] && !apple.languageCardRemovable)   // no ROM: the language card stays
+        #expect(apple.cardSlots == [6: .diskII] && apple.languageCardRemovable)    // the ][+'s: comes out
         #expect(apple.slots.map(\.slot) == Array(1 ... 7))
         #expect(apple.slots[3].choices == [.diskII, .mouse, .mockingboard])          // slot 4
         #expect(apple.slots[6].choices == [.diskII, .hardDisk, .mockingboard])       // slot 7

@@ -116,8 +116,9 @@ switches, drives, cards – with no clock, sound or UI, also used headless.
   samples) and `SoundPlayer` (streamed clicks and writes, or a whole
   sound's samples).
 * A host's machine: `Apple2Machine(model:, rom: nil, diskROM: nil)` (or
-  `roms: .none`) has no ROMs (the language card's RAM always read and
-  written, $C080‑$C08F pick the bank; the text page starts blank); `load(memory:languageCard:)` fills it; `insert(_:slot:)` puts a
+  `roms: .none`) has no ROMs (RAM in the ROM's place at $D000‑$FFFF,
+  `writeROM` fills it, the language card switching over it as usual; the
+  text page starts blank); `load(memory:languageCard:)` fills it; `insert(_:slot:)` puts a
   `PeripheralCard` subclass (its ROM page, switches, firmware, IRQ) in a slot; `ioHook` takes
   soft switches of $C000‑$C0FF over; `copy()` makes an independent machine;
   `state` / `restore(_:)` keep its state (`Apple2Machine.State`, `Codable`)

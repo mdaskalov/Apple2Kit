@@ -34,20 +34,43 @@ import Testing
         #expect(m.peek(0xD000) == 1 && m.languageCardRAM == ram)
     }
 
-    @Test func withoutROMsTheCardIsRAM() {
+    @Test func withoutROMsTheROMIsRAM() {
         let m = Apple2Machine(model: .apple2e, rom: nil, diskROM: nil)
         var card = [UInt8](repeating: 0, count: 0x4000)
         card[0] = 0x11; card[0x1000] = 0x22; card[0x3FFF] = 0x33
         var main = [UInt8](repeating: 0, count: 0x10000)
         main[0x0300] = 0x44
         m.load(memory: main, languageCard: card)
-        #expect(m.cpu.mem[0x0300] == 0x44 && m.cpu.mem[0xD000] == 0x22 && m.cpu.mem[0xFFFF] == 0x33)
-        _ = m.cpu.read(0xC082)                              // "read ROM": still RAM, bank 2
-        #expect(m.readsLanguageCardRAM && m.cpu.read(0xD000) == 0x22)
-        _ = m.cpu.read(0xC08A)                              // bank 1, written at once
-        m.cpu.write(0xD001, 0x55)
-        #expect(m.cpu.read(0xD000) == 0x11 && m.languageCardRAM[1] == 0x55)
+        m.writeROM([0xA1, 0xA2], at: 0xD000)
+        m.writeROM([0xA3, 0xA4], at: 0xFFFE)                // cut off at $FFFF
+        #expect(m.cpu.mem[0x0300] == 0x44 && !m.readsLanguageCardRAM)
+        #expect(m.cpu.read(0xD000) == 0xA1 && m.cpu.read(0xFFFF) == 0xA4 && m.romContents.count == 0x3000)
+        m.cpu.write(0xD001, 0x66)                           // read ROM, write RAM: both written
+        #expect(m.cpu.read(0xD001) == 0x66 && m.romContents[1] == 0x66 && m.languageCardRAM[0x1001] == 0x66)
+        _ = m.cpu.read(0xC083); _ = m.cpu.read(0xC083)      // the card's RAM, bank 2, written
+        #expect(m.readsLanguageCardRAM && m.cpu.mem[0xD000] == 0x22 && m.cpu.mem[0xFFFF] == 0x33)
+        m.cpu.write(0xD002, 0x77)                           // the card's only
+        _ = m.cpu.read(0xC08A)                              // bank 1, read-only: ROM again
+        #expect(m.cpu.read(0xD000) == 0xA1 && m.romContents[2] == 0 && m.languageCardRAM[0x1002] == 0x77)
+        m.cpu.write(0xD003, 0x88)                           // the ROM's place only
+        #expect(m.romContents[3] == 0x88 && m.languageCardRAM[3] == 0)
+        m.reset()
+        m.powerOn()                                         // kept as a ROM is
+        #expect(m.cpu.read(0xD000) == 0xA1 && m.cpu.read(0xD003) == 0x88)
         #expect(m.cpu.read(0xC600) == 0 && m.cpu.read(0xC300) == 0)     // no ROM in the slots
+        let other = m.copy()
+        let restored = Apple2Machine(model: .apple2e, rom: nil, diskROM: nil)
+        #expect(throws: Never.self) { try restored.restore(m.state) }
+        #expect(other.romContents == m.romContents && restored.romContents == m.romContents)
+    }
+
+    @Test func withoutROMsTheLanguageCardComesOut() {
+        let m = Apple2Machine(model: .apple2Plus, rom: nil, diskROM: nil)
+        #expect(m.canUnplug(m.languageCard))
+        m.languageCardEnabled = false
+        m.cpu.write(0xE000, 0x12)
+        _ = m.cpu.read(0xC083); _ = m.cpu.read(0xC083)      // nothing there
+        #expect(m.cpu.read(0xE000) == 0x12 && m.romContents[0x1000] == 0x12)
     }
 
     private final class Card: PeripheralCard {
@@ -114,4 +137,20 @@ import Testing
         #expect(m.cpu.read(0xD000) == 1 && m.languageCardBank == 1 && c.languageCardBank == 2)
         #expect(c.languageCardRAM[0] == 9 && m.languageCardRAM[0] == 1)
     }
+}
+
+/// `Apple2.load` without ROMs: up to $FFFF, the ROM's place written, the
+/// I/O pages ($C000-$CFFF) left out and said so.
+@MainActor
+@Test func loadIntoTheROMsPlace() {
+    let apple = Apple2(roms: .none)
+    let bytes = (0 ..< 0x1004).map { UInt8($0 & 0xFF) }     // $BFFE-$D001
+    apple.load(bytes, at: 0xBFFE, run: false)
+    let m = apple.machine
+    #expect(m.peek(0xBFFE) == 0 && m.peek(0xBFFF) == 1)
+    #expect(m.peek(0xD000) == 0x02 && m.peek(0xD001) == 0x03 && m.romContents[0] == 0x02)
+    #expect(apple.message == "4096 bytes at $C000-$CFFF (I/O) were left out.")
+    apple.load([0xEA, 0x60, 0x99], at: 0xFFFE, run: false)
+    #expect(m.peek(0xFFFE) == 0xEA && m.peek(0xFFFF) == 0x60)
+    #expect(apple.message == "1 bytes past $FFFF were left out.")
 }

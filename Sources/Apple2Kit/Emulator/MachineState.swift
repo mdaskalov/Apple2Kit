@@ -70,6 +70,9 @@ extension Apple2Machine {
         /// The //e's extended 80-column card; nil in a state saved before it
         /// could be taken out: in.
         var auxCardEnabled: Bool?
+        /// A machine's without ROM: the RAM in the ROM's place ($D000-$FFFF);
+        /// nil: one with its ROM, or a state saved before it was kept (as it is).
+        var romRAM: Data?
 
         /// Why a state can't be restored.
         public enum Problem: LocalizedError {

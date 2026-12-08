@@ -161,8 +161,7 @@ public final class Apple2 {
     public var languageCard = true {
         didSet { machine.languageCardEnabled = languageCard }
     }
-    /// The language card can be taken out: not the //e's, built in (nor a
-    /// machine's without ROM, its RAM in the ROM's place).
+    /// The language card can be taken out: not the //e's, built in.
     public var languageCardRemovable: Bool { machine.canUnplug(machine.languageCard) }
     /// The //e's extended 80-column card in the aux slot
     /// (`Apple2Machine.auxCardEnabled`), as chosen – kept when the model
@@ -826,7 +825,9 @@ public final class Apple2 {
         return (bytes, loadAddress(in: name))
     }
 
-    /// Puts `bytes` in memory at `address` (up to $BFFF) and, with `run`,
+    /// Puts `bytes` in memory at `address` (up to $BFFF; without ROMs up to
+    /// $FFFF, $D000-$FFFF in the RAM in the ROM's place – `writeROM` – and
+    /// $C000-$CFFF left out: I/O) and, with `run`,
     /// starts them there as DOS's BRUN does: the machine as it is, the CPU
     /// jumping to `address`, with a return to the monitor ($FF69, the `*`
     /// prompt) on the stack for a program that ends in RTS.
@@ -841,9 +842,12 @@ public final class Apple2 {
             machine.startBASIC()
             try? machine.run(cycles: startUp)
         }
-        let start = Int(address)
-        let count = min(bytes.count, max(0, 0xC000 - start))
-        machine.writeMain(bytes.prefix(count), at: start)
+        let start = Int(address), end = start + bytes.count
+        if start < 0xC000 { machine.writeMain(bytes.prefix(0xC000 - start), at: start) }
+        if !machine.hasROM, end > 0xD000 {
+            let from = max(start, 0xD000)
+            machine.writeROM(bytes.dropFirst(from - start), at: from)
+        }
         if run {
             resume()
             let monitor: UInt16 = 0xFF69 - 1        // RTS adds 1
@@ -851,8 +855,14 @@ public final class Apple2 {
             machine.cpu.push(UInt8(monitor & 0xFF))
             machine.cpu.pc = address
         }
-        if count < bytes.count {
-            message = "\(bytes.count - count) bytes past $BFFF were left out."
+        if machine.hasROM {
+            let past = end - max(start, 0xC000)
+            if past > 0 { message = "\(past) bytes past $BFFF were left out." }
+        } else {
+            let io = min(end, 0xD000) - max(start, 0xC000), past = end - 0x10000
+            let left = [io > 0 ? "\(io) bytes at $C000-$CFFF (I/O)" : nil,
+                        past > 0 ? "\(past) bytes past $FFFF" : nil].compactMap { $0 }
+            if !left.isEmpty { message = left.joined(separator: " and ") + " were left out." }
         }
         refreshStatus(at: mediaTime())
     }
