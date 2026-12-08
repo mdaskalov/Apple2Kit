@@ -52,7 +52,9 @@ Emulator.md). The aim is simple and readable code, not perfect rendering.
 * **Binaries:** `load(url/bytes, at:, run:)` puts a file (as `Data/dsk.py
   extract` writes it) into memory and, as `BRUN` does, jumps to it; RTS
   returns to the monitor. The address comes from the call, or from the
-  file's name (`NAME#06XXXX.bin`).
+  file's name (`NAME#06XXXX.bin`). An AppleSingle file (cc65's programs)
+  is read for its data fork, at its aux type (`AppleSingle`,
+  `Apple2.binary(_:named:)`).
 * **Without ROMs** (`roms: .none`): for a program that needs none (its own
   code, its own disk routines). The screen starts blank, `print` puts text
   on it (a "Loading..."), `load` runs the program at once.

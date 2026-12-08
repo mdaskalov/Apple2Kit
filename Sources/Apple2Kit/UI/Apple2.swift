@@ -803,17 +803,27 @@ public final class Apple2 {
     // MARK: binaries
 
     /// Loads the binary file at `url` (as `Data/dsk.py extract` writes one:
-    /// the bytes alone) at `address`, or at the address its name carries
-    /// (`NAME#TTXXXX`, `loadAddress(in:)`), else $0800.  See `load(_:at:run:)`.
+    /// the bytes alone; or an AppleSingle file, as cc65 writes one) at
+    /// `address`, or at the address the file carries (`binary(_:named:)`),
+    /// else $0800.  See `load(_:at:run:)`.
     public func load(_ url: URL, at address: UInt16? = nil, run: Bool = true) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
-            let address = address ?? Self.loadAddress(in: url.lastPathComponent) ?? 0x0800
-            load([UInt8](try Data(contentsOf: url)), at: address, run: run)
+            let binary = Self.binary([UInt8](try Data(contentsOf: url)), named: url.lastPathComponent)
+            load(binary.bytes, at: address ?? binary.address ?? 0x0800, run: run)
         } catch {
             message = error.localizedDescription
         }
+    }
+
+    /// A host file's bytes as a binary to load, and the address it carries:
+    /// an AppleSingle file's data fork at its aux type (`AppleSingle`; the
+    /// address in `name` without a ProDOS file info entry), else the bytes
+    /// as they are at the address in `name` (`loadAddress(in:)`); nil: none.
+    public static func binary(_ bytes: [UInt8], named name: String) -> (bytes: [UInt8], address: UInt16?) {
+        if let file = AppleSingle(bytes) { return (file.data, file.auxType ?? loadAddress(in: name)) }
+        return (bytes, loadAddress(in: name))
     }
 
     /// Puts `bytes` in memory at `address` (up to $BFFF) and, with `run`,

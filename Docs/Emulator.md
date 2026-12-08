@@ -234,7 +234,10 @@ the message.
   printed before shows), and an RTS at the end goes to $FF69, which is
   RAM. Without an
   address `load(url)` takes `#06XXXX` from the file's name
-  (`loadAddress(in:)`, what `dsk.py extract` writes), else $0800.
+  (`loadAddress(in:)`, what `dsk.py extract` writes), else $0800. An
+  AppleSingle file (`AppleSingle`: Apple's header, as cc65 writes a
+  program; told by its magic number, not its name) loads its data fork
+  at the aux type of its ProDOS file info (`Apple2.binary(_:named:)`).
 * Model switch (][ ↔ ][+): a new `Apple2Machine` with the other ROM; the disks move
   across.
 * Saved state: `Apple2.savedState()` is `machine.state` (`Apple2Machine.State`,

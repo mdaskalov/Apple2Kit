@@ -45,6 +45,19 @@ The installer at `$61C0` copies the clear routine to `$0331` and sets the ampers
 
 The handler uses Applesoft's expression parser for coordinates and radius, then returns control at the next statement boundary. The line routine uses Bresenham's algorithm, and the box routine draws four lines. The circle routine uses the integer midpoint algorithm and one vertical scanline per two horizontal dots to account for the display's pixel shape. [Merlin assembly source](dhgr.s)
 
+### ca65 version
+
+`cc65/dhgr.asm` is the same source in ca65 syntax and assembles to the same
+bytes. With [cc65](#c-programs-with-cc65) installed, build it as an
+AppleSingle file that loads at `$61C0`:
+
+```sh
+cd Playground/cc65
+cl65 -t apple2 -C apple2-asm.cfg --start-addr '$61C0' -u __EXEHDR__ -o DHGR dhgr.asm apple2.lib
+```
+
+Type `BRUN DHGR` in the Apple2 app, or `BLOAD DHGR` and `CALL 25024`.
+
 
 # Clock checks
 
@@ -93,3 +106,34 @@ at the Applesoft prompt.
 
 Once started, press Return at both `MEMORY SIZE?` and `TERMINAL WIDTH?` to accept the defaults. At `APPLE BASIC V1.1` and `OK`, enter `PRINT 2+2` to see `4`.
 
+
+## C programs with cc65
+
+[cc65](https://cc65.github.io) compiles C (and assembles ca65 source) for
+the Apple II. On a Mac, install it with `brew install cc65`. `cc65/hello.c`
+prints a string that `cc65/text.s` defines in assembly:
+
+```sh
+cd Playground/cc65
+cl65 -O -t apple2enh hello.c text.s
+```
+
+This writes `hello`, an AppleSingle file. That is Apple's format for a file
+with its ProDOS attributes (File Type Note $E0/$0001). Its header holds file
+type `$06` (binary) and aux type `$0803`, the load address. The program
+follows as the data fork.
+
+Apple2Kit recognizes an AppleSingle file by its header, whatever its name.
+It loads the data fork at the aux type. In the Apple2 app, `ls` lists the
+file as a `B` binary, under the real name stored in the file or, without
+one, under the file's own name. Type `BRUN hello` to load and run it, or
+use **Load Binary…** (`⌘L`) with the address field left empty.
+
+`-t apple2enh` produces 65C02 code, so the program needs an enhanced //e.
+For a ][, ][+ or unenhanced //e, build with `-t apple2` instead. That
+program prints in capitals.
+
+cc65's programs exit through DOS's warm start at `$03D0`. Boot DOS 3.3 or
+ProDOS first to get back to the `]` prompt afterwards. With no DOS in, the
+program ends in the monitor (`*`); press Ctrl‑C and Return to go back to
+BASIC.
