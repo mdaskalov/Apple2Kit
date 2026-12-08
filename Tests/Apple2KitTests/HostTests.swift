@@ -64,6 +64,22 @@ import Testing
         #expect(other.romContents == m.romContents && restored.romContents == m.romContents)
     }
 
+    @Test func withoutROMsTheIIeTakesItsInternalROM() {
+        let m = Apple2Machine(model: .apple2e, rom: nil, diskROM: nil)
+        #expect(m.cpu.read(0xC300) == 0)                    // the slot's until loaded
+        var image = [UInt8](repeating: 0, count: 0x3F00)    // $C100-$FFFF
+        image[0x0200] = 0xC3; image[0x0F00] = 0xD0; image[0x3EFF] = 0xFF
+        m.writeROM(image, at: 0xC100)
+        #expect(m.cpu.read(0xC300) == 0xC3 && m.cpu.read(0xD000) == 0xD0 && m.cpu.read(0xFFFF) == 0xFF)
+        #expect(m.romContents.count == 0x3000 && m.romContents[0] == 0xD0)
+        m.cpu.write(0xD000, 0x55)                           // still RAM
+        #expect(m.cpu.read(0xD000) == 0x55)
+        let restored = Apple2Machine(model: .apple2e, rom: nil, diskROM: nil)
+        #expect(throws: Never.self) { try restored.restore(m.state) }
+        let other = m.copy()
+        #expect(restored.cpu.read(0xC300) == 0xC3 && other.cpu.read(0xC300) == 0xC3)
+    }
+
     @Test func withoutROMsTheLanguageCardComesOut() {
         let m = Apple2Machine(model: .apple2Plus, rom: nil, diskROM: nil)
         #expect(m.canUnplug(m.languageCard))

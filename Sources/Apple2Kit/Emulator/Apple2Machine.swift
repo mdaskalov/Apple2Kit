@@ -80,10 +80,15 @@ public nonisolated final class Apple2Machine {
     /// Annunciators 0-2 on ($C058-$C05D, off at even addresses): bits 0-2.
     /// The 4th is `video.dhires` (on: DHIRES off).
     public private(set) var annunciators: UInt8 = 0
-    /// The model's ROM; without one (`romIsRAM`) 12K of RAM for $D000-$FFFF.
+    /// The model's ROM; without one (`romIsRAM`) RAM of its size: 12K for
+    /// $D000-$FFFF (the //e: 16K for $C000-$FFFF, its $C100-$CFFF filled
+    /// only by `writeROM`).
     private var rom: [UInt8]
     /// No ROM: `rom` is RAM, written where it is read (`writeROM`).
     private let romIsRAM: Bool
+    /// A //e without ROM has its internal $C100-$CFFF (`writeROM` put
+    /// bytes there): until then the slots' show in its place.
+    private var internalROMLoaded = false
     private let diskROM: [UInt8]?
     /// The language card (slot 0): its switches, and its RAM while that
     /// isn't in `cpu.mem` (`mapLanguageCard`).  Kept while it's out.
@@ -337,7 +342,7 @@ public nonisolated final class Apple2Machine {
                      "a 12K ROM for $D000-$FFFF (the //e: 16K for $C000-$FFFF)")
         precondition(diskROM.map { $0.count == 0x100 } ?? true, "the 256-byte Disk II boot ROM")
         self.model = model
-        self.rom = rom ?? [UInt8](repeating: 0, count: 0x3000)
+        self.rom = rom ?? [UInt8](repeating: 0, count: model.romSize)
         romIsRAM = rom == nil
         self.diskROM = diskROM
         thunderClock = ThunderClockCard(rom: clockROM)
@@ -929,7 +934,7 @@ public nonisolated final class Apple2Machine {
         if a >= 0xD000 {
             if cardWritesRAM, !auxLanguageCardMissing { languageCard.ram[languageCard.offset(a)] = value }
             if romIsRAM {
-                if !cardReadsRAM { rom[Int(a) - 0xD000] = value }       // where it is read
+                if !cardReadsRAM { rom[Int(a) - 0xD000 + romOffset] = value }   // where it is read
             } else if noSlotClockEnabled && a >= 0xF800 && !isIIe && !cardReadsRAM && !cardWritesRAM {
                 _ = noSlotClock.access(a, byte: 0, now: clockTime)
             }
@@ -978,7 +983,7 @@ public nonisolated final class Apple2Machine {
     /// (INTCXROM); $C300 (the 80-column firmware) unless SLOTC3ROM, which
     /// also brings in its $C800-$CFFF until $CFFF is touched.  Nil: the slots'.
     private func internalROM(_ a: UInt16) -> UInt8? {
-        guard !romIsRAM else { return nil }
+        guard !romIsRAM || internalROMLoaded else { return nil }
         let byte = rom[Int(a) - 0xC000]
         let page = a >> 8
         defer { if a == 0xCFFF { iie.intC8ROM = false } }
@@ -1273,14 +1278,19 @@ public nonisolated final class Apple2Machine {
     /// without one (`writeROM`), whatever the language card shows.
     public var romContents: [UInt8] { Array(rom[romOffset...]) }
 
+    /// Where `writeROM` can start: $D000 (the //e: $C100, its internal ROM).
+    public var romRAMStart: Int { isIIe ? 0xC100 : 0xD000 }
+
     /// Puts `bytes` in the RAM in the ROM's place of a machine without ROM,
-    /// from `address` ($D000-$FFFF; cut off at $FFFF), whatever the language
-    /// card shows there: a ROM's image loaded to run as the ROM, and changed
-    /// as it runs.  A machine with its ROM: nothing.
+    /// from `address` ($D000-$FFFF, the //e's from $C100; cut off at $FFFF),
+    /// whatever the language card (or INTCXROM) shows there: a ROM's image
+    /// loaded to run as the ROM, and ($D000-$FFFF) changed as it runs.  A
+    /// machine with its ROM: nothing.
     public func writeROM(_ bytes: some Collection<UInt8>, at address: Int) {
         guard romIsRAM else { return }
-        precondition(address >= 0xD000, "the ROM's place: $D000-$FFFF")
-        for (a, byte) in zip(address ..< 0x10000, bytes) { rom[a - 0xD000] = byte }
+        precondition(address >= romRAMStart, isIIe ? "the ROM's place: $C100-$FFFF" : "the ROM's place: $D000-$FFFF")
+        for (a, byte) in zip(address ..< 0x10000, bytes) { rom[a - 0xD000 + romOffset] = byte }
+        if address < 0xD000 && !bytes.isEmpty { internalROMLoaded = true }
     }
 
     // MARK: the host's
@@ -1343,6 +1353,7 @@ public nonisolated final class Apple2Machine {
     public func copy() -> Apple2Machine {
         let c = Apple2Machine(model: model, rom: romIsRAM ? nil : rom, diskROM: diskROM, clockROM: thunderClock.rom)
         c.rom = rom
+        c.internalROMLoaded = internalROMLoaded
         c.cpu.mem = cpu.mem
         c.cpu.ioPages = restingIOPages            // a copy made inside a native's drawing isn't in it
         c.byteLayers = byteLayers
@@ -1428,11 +1439,14 @@ public nonisolated final class Apple2Machine {
         guard state.memory.count == cpu.mem.count, state.banks.count == banks.count,
               state.ioPages.count == cpu.ioPages.count, state.ioWritePages.count == cpu.ioWritePages.count,
               state.auxInMemory.count == auxInMemory.count, state.otherLanguageCardRAM.count == 0x4000,
-              state.languageCard.ram.count == 0x4000, state.romRAM.map { $0.count == 0x3000 } ?? true,
+              state.languageCard.ram.count == 0x4000, [nil, 0x3000, rom.count].contains(state.romRAM?.count),
               state.disk.isValid
         else { throw State.Problem.damaged }
         cpu.mem = [UInt8](state.memory)
-        if romIsRAM, let ram = state.romRAM { rom = [UInt8](ram) }
+        if romIsRAM, let ram = state.romRAM {           // a //e's saved before it had $C000-$CFFF: 12K
+            rom.replaceSubrange((rom.count - ram.count)..., with: ram)
+            internalROMLoaded = romOffset > 0 && rom[0x100 ..< romOffset].contains { $0 != 0 }
+        }
         cpu.ioPages = state.ioPages
         cpu.ioWritePages = state.ioWritePages
         (cpu.a, cpu.x, cpu.y, cpu.sp, cpu.p, cpu.pc) = (state.a, state.x, state.y, state.sp, state.p, state.pc)

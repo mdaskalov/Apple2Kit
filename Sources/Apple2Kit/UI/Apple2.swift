@@ -826,8 +826,10 @@ public final class Apple2 {
     }
 
     /// Puts `bytes` in memory at `address` (up to $BFFF; without ROMs up to
-    /// $FFFF, $D000-$FFFF in the RAM in the ROM's place – `writeROM` – and
-    /// $C000-$CFFF left out: I/O) and, with `run`,
+    /// $FFFF, $D000-$FFFF – the //e's $C100-$FFFF, so a 16K ROM image
+    /// loads at $C000, its $C000-$C0FF left out unsaid – in the RAM in the
+    /// ROM's place – `writeROM` – and the rest of $C000-$CFFF left out:
+    /// I/O) and, with `run`,
     /// starts them there as DOS's BRUN does: the machine as it is, the CPU
     /// jumping to `address`, with a return to the monitor ($FF69, the `*`
     /// prompt) on the stack for a program that ends in RTS.
@@ -844,8 +846,9 @@ public final class Apple2 {
         }
         let start = Int(address), end = start + bytes.count
         if start < 0xC000 { machine.writeMain(bytes.prefix(0xC000 - start), at: start) }
-        if !machine.hasROM, end > 0xD000 {
-            let from = max(start, 0xD000)
+        let romStart = machine.romRAMStart
+        if !machine.hasROM, end > romStart {
+            let from = max(start, romStart)
             machine.writeROM(bytes.dropFirst(from - start), at: from)
         }
         if run {
@@ -859,8 +862,11 @@ public final class Apple2 {
             let past = end - max(start, 0xC000)
             if past > 0 { message = "\(past) bytes past $BFFF were left out." }
         } else {
-            let io = min(end, 0xD000) - max(start, 0xC000), past = end - 0x10000
-            let left = [io > 0 ? "\(io) bytes at $C000-$CFFF (I/O)" : nil,
+            // a //e ROM image at $C000: its I/O page is none of the ROM's (unseen in the chip too)
+            let romImage = romStart == 0xC100 && start == 0xC000 && end > 0xC100
+            let io = romImage ? 0 : min(end, romStart) - max(start, 0xC000), past = end - 0x10000
+            let ioRange = romStart == 0xC100 ? "$C000-$C0FF" : "$C000-$CFFF"
+            let left = [io > 0 ? "\(io) bytes at \(ioRange) (I/O)" : nil,
                         past > 0 ? "\(past) bytes past $FFFF" : nil].compactMap { $0 }
             if !left.isEmpty { message = left.joined(separator: " and ") + " were left out." }
         }

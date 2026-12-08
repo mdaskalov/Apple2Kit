@@ -63,6 +63,25 @@ func loadAndRunBinary(model: Apple2.Model) throws {
     #expect(emulator.screenText.contains("print 6*7"))
 }
 
+/// A //e without ROMs runs its 16K ROM image loaded at $C000 as its ROM:
+/// $C100-$CFFF (the internal firmware) included, the 80 columns too.
+@MainActor
+@Test(.enabled(if: hasROMs([.apple2e, .apple2eEnhanced]), "no ROMs"), arguments: [Apple2.Model.apple2e, .apple2eEnhanced])
+func iieROMLoadedIntoRAM(model: Apple2.Model) throws {
+    let emulator = Apple2(model: model, roms: .none)
+    let rom = [UInt8](try Data(contentsOf: romDirectory.appendingPathComponent(model.romName + ".rom")))
+    emulator.load(rom, at: 0xC000, run: false)
+    #expect(emulator.message == nil)                // the I/O page of a ROM image: no loss
+    emulator.startBASIC()
+    try run(emulator, 1)
+    emulator.type("PRINT 6*7\n")
+    try run(emulator, 1)
+    #expect(emulator.screenText.split(separator: "\n").contains { $0.hasPrefix("42") || $0.hasPrefix(" 42") })
+    emulator.type("PR#3\n")
+    try run(emulator, 1)
+    #expect(emulator.machine.video.col80)
+}
+
 /// PR#3: the //e's 80-column firmware in aux memory, a 50-character line on one row.
 @MainActor
 @Test(.enabled(if: hasROMs([.apple2e, .apple2eEnhanced]), "no ROMs"), arguments: [Apple2.Model.apple2e, .apple2eEnhanced])
