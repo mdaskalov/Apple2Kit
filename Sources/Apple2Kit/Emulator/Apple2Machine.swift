@@ -469,8 +469,11 @@ public nonisolated final class Apple2Machine {
 
     /// One instruction, an interrupt first if one is waiting: the IRQ line
     /// (the mouse card's) taken unless I is set.  A host running the CPU
-    /// itself steps here, not `cpu.step`, for the interrupts.
+    /// itself steps here, not `cpu.step`, for the interrupts and for the
+    /// keys held back (`keyDown`) and typed (`type`), as `run` does.
     @inline(__always) public func step() throws {
+        if !heldBack.isEmpty { typeHeldBackKey() }
+        if !typeAhead.isEmpty { typeNextKey() }
         if servesCards { serveCards(at: cpu.cycles) }
         try stepCPU()
     }

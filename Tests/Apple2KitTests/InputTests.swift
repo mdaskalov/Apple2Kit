@@ -80,6 +80,29 @@ import Testing
         #expect(m.cpu.read(0xC010) & 0x80 == 0)        // no key down
     }
 
+    /// A host stepping the CPU itself (`step`, not `run`) gets its held-back
+    /// keys too, and keys typed after them aren't held back for good.
+    @Test func keysHeldBackAreTypedWhenTheHostSteps() throws {
+        let m = Apple2Machine(model: .apple2e, rom: nil, diskROM: nil)
+        Self.keyReader(m)
+        try m.run(cycles: 1000)
+        func stepFrame() throws {
+            let end = m.cpu.cycles + UInt64(Apple2Machine.cyclesPerFrame)
+            while m.cpu.cycles < end { try m.step() }
+        }
+        m.keyDown(0x41, id: 1)
+        m.keyUp(id: 1)
+        m.keyDown(0x42, id: 2)          // held back
+        m.keyUp(id: 2)
+        try stepFrame()
+        #expect(Self.keysRead(m) == [0xC1, 0xC2])
+        try stepFrame()
+        m.keyDown(0x43, id: 3)
+        m.keyUp(id: 3)
+        try stepFrame()
+        #expect(Self.keysRead(m) == [0xC1, 0xC2, 0xC3])
+    }
+
     @Test func aProgramNotReadingLosesKeysAsOnTheMachine() throws {
         let m = Apple2Machine(model: .apple2Plus, rom: nil, diskROM: nil)
         m.writeMain([0x4C, 0x00, 0x08], at: 0x800)     // JMP 0800: no reads
