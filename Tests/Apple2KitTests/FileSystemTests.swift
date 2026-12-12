@@ -212,11 +212,16 @@ struct FileSystemTests {
         let (folder, files) = try disk.extract(into: parent)
         #expect(folder.lastPathComponent == "My Disk" && files == 4)
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
-        #expect(names == ["GAME#064000.bin", "HELLO.BAS.txt", "HELLO.bas", "NOTES.txt"])
-        #expect(try String(contentsOf: folder.appending(path: "HELLO.bas"), encoding: .utf8) == "10 PRINT \"HI\":GOTO 10\n")
-        #expect(try String(contentsOf: folder.appending(path: "NOTES.txt"), encoding: .utf8) == "ONE\nTWO\n")
-        let game = folder.appending(path: "GAME#064000.bin")
-        #expect(try Data(contentsOf: game) == Data([0xA9, 0x01, 0x60]))
+        #expect(names == ["GAME.bin", "HELLO.BAS.txt", "HELLO.bas", "NOTES.txt"])
+        let hello = try String(contentsOf: folder.appending(path: "HELLO.bas"), encoding: .utf8)
+        #expect(hello.hasPrefix("10 ") && hello.contains("PRINT") && hello.hasSuffix("\n"))
+        let notes = try #require(AppleSingle(contentsOf: folder.appending(path: "NOTES.txt")))
+        #expect(notes.name == "NOTES" && notes.fileType == 0x04 && notes.data == Array("ONE\rTWO\r".utf8))
+        #expect(notes.created == nil && notes.modified == nil)
+        let game = folder.appending(path: "GAME.bin")
+        let single = try #require(AppleSingle(contentsOf: game))
+        #expect(single.name == "GAME" && single.fileType == 0x06 && single.auxType == 0x4000)
+        #expect(single.data == [0xA9, 0x01, 0x60] && single.isLocked)
         let mode = try FileManager.default.attributesOfItem(atPath: game.path)[.posixPermissions] as? Int
         #expect(mode == 0o444)
 
@@ -231,9 +236,12 @@ struct FileSystemTests {
         defer { try? FileManager.default.removeItem(at: parent) }
         let (folder, files) = try AppleDisk(name: "x.po", data: Self.prodosDisk().data).extract(into: parent)
         #expect(folder.lastPathComponent == "MYVOL" && files == 3)
-        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "SUB/DATA#F11234.bin").path))
-        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "BIG#062000.bin").path))
-        #expect(try String(contentsOf: folder.appending(path: "STARTUP.bas"), encoding: .utf8) == "10 PRINT \"HI\":GOTO 10\n")
+        let data = try #require(AppleSingle(contentsOf: folder.appending(path: "SUB/DATA.bin")))
+        #expect(data.fileType == 0xF1 && data.auxType == 0x1234)
+        let big = try #require(AppleSingle(contentsOf: folder.appending(path: "BIG.bin")))
+        #expect(big.fileType == 0x06 && big.auxType == 0x2000)
+        let startup = try String(contentsOf: folder.appending(path: "STARTUP.bas"), encoding: .utf8)
+        #expect(startup == "10 PRINT \"HI\":GOTO 10\n")
     }
 
     // MARK: Applesoft

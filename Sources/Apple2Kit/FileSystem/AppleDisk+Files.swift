@@ -1,19 +1,23 @@
 import Foundation
 
 /// A disk's files as a Mac's (or an iPad's) files, in a folder the host
-/// may write in – in its sandbox or out of it, as it likes:
+/// may write in – in its sandbox or out of it, as it likes.  An Applesoft
+/// program is text; any other file an AppleSingle file (`AppleSingle.bytes`):
+/// its name, type, aux type (a BIN's load address), access and ProDOS's
+/// dates kept in it, its bytes as the disk has them in the data fork (DOS
+/// 3.3's without the length or address and length at the front, a text
+/// file's without the high bit):
 ///
 /// | On the disk | File |
 /// |---|---|
-/// | B, BIN | `NAME#06XXXX.bin`, XXXX the load address (`Apple2.loadAddress(in:)`) |
 /// | A, BAS | `NAME.bas`, the program as text (`Applesoft.listing(program:)`) |
-/// | T, TXT (sequential) | `NAME.txt`: ASCII, lines ending in LF; a name with an extension too (`CLOCK.S.txt`) |
+/// | T, TXT | `NAME.txt`; a name with an extension too (`CLOCK.S.txt`) |
 /// | ProDOS directory | a folder, its files in it |
-/// | anything else | `NAME#TTAAAA.bin` (CiderPress's tag: type, aux type), the bytes as they are |
+/// | anything else (B, BIN…) | `NAME.bin` |
 ///
 /// A name the same as another's (in any case) gets a number: `HELLO 2.bas`.
 /// A locked file (DOS 3.3) or one not to be written (ProDOS's access) is
-/// read-only (`r--r--r--`); a ProDOS file has its modification date.
+/// read-only (`r--r--r--`); a ProDOS file has its dates.
 public nonisolated extension AppleDisk {
     /// The disk's files in a new folder in `parent`, named after the disk:
     /// its ProDOS volume's name, else the image's without its extension
@@ -84,7 +88,7 @@ public nonisolated extension AppleDisk {
                 count += 1
             }
             if let date = file.modified {
-                try? fm.setAttributes([.modificationDate: date, .creationDate: date], ofItemAtPath: url.path)
+                try? fm.setAttributes([.modificationDate: date, .creationDate: file.created ?? date], ofItemAtPath: url.path)
             }
         }
         return count
@@ -97,19 +101,14 @@ public nonisolated extension AppleDisk {
     }
 
     /// `name`, or `name 2`, `name 3`… if `taken` has it (in lower case);
-    /// then `taken` has it.  The number goes before the CiderPress tag and
-    /// the extension given here (`PROG 2#061000.bin`, `DATA 2#F10000.bin`,
-    /// `HELLO 2.bas`), so the tag stays where CiderPress and `BRUN` look for it.
+    /// then `taken` has it.  The number goes before the extension given
+    /// here (`HELLO 2.bas`).
     private static func unique(_ name: String, taken: inout Set<String>) -> String {
         var base = name, suffix = ""
         let ext = (name as NSString).pathExtension
         if ["bin", "bas", "txt"].contains(ext.lowercased()) {
             base = (name as NSString).deletingPathExtension
             suffix = "." + ext
-        }
-        if let tag = base.firstMatch(of: #/#[0-9A-Fa-f]{6}$/#) {
-            suffix = base[tag.range] + suffix
-            base = String(base[..<tag.range.lowerBound])
         }
         var candidate = name, n = 2
         while taken.contains(candidate.lowercased()) {
@@ -125,20 +124,14 @@ public nonisolated extension AppleDisk.File {
     /// The file's name and bytes as a Mac's (the table at `AppleDisk`'s
     /// `extract(into:)`); nil: a directory.
     var macFile: (name: String, bytes: [UInt8])? {
-        guard case .data(let data) = content else { return nil }
-        let name = AppleDisk.fileName(self.name)
-        switch type {
-        case 0x06:
-            return (name + String(format: "#06%04X.bin", aux), data)
-        case 0xFC:
-            return (name + ".bas", Array(Applesoft.listing(program: data).map { $0 + "\n" }.joined().utf8))
-        case 0x04 where aux == 0:
-            return (name + ".txt", data.compactMap { b in
-                let c = b & 0x7F
-                return c == 0x0D ? 0x0A : c == 0 ? nil : c
-            })
-        default:
-            return (name + String(format: "#%02X%04X.bin", type, aux), data)
+        guard case .data(var data) = content else { return nil }
+        if type == 0xFC {
+            return (AppleDisk.fileName(name) + ".bas", Array(Applesoft.listing(program: data).map { $0 + "\n" }.joined().utf8))
         }
+        let ext = type == 0x04 ? "txt" : "bin"
+        if type == 0x04 { data = data.map { $0 & 0x7F } }      // DOS 3.3's text as ProDOS's
+        let single = AppleSingle(name: name, fileType: type, auxType: aux, access: locked ? 0x01 : 0xC3,
+                                 created: created, modified: modified, data: data)
+        return (AppleDisk.fileName(name) + "." + ext, single.bytes)
     }
 }

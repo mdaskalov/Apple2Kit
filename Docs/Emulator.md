@@ -239,7 +239,10 @@ the message.
   (`loadAddress(in:)`, what `dsk.py extract` writes), else $0800. An
   AppleSingle file (`AppleSingle`: Apple's header, as cc65 writes a
   program; told by its magic number, not its name) loads its data fork
-  at the aux type of its ProDOS file info (`Apple2.binary(_:named:)`).
+  at the aux type of its ProDOS file info (`Apple2.binary(_:named:)`);
+  its File Dates Info entry (8) gives `created` and `modified`, and
+  `bytes` writes one (version 2: name, dates, ProDOS info, forks), as
+  `AppleDisk.extract(into:)` does for every file but an Applesoft program.
 * Model switch (][ ↔ ][+): a new `Apple2Machine` with the other ROM; the disks move
   across.
 * Saved state: `Apple2.savedState()` is `machine.state` (`Apple2Machine.State`,

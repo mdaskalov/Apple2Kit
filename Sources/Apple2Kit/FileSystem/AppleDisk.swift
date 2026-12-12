@@ -23,6 +23,8 @@ public nonisolated struct AppleDisk: Sendable {
         public let aux: UInt16
         /// DOS 3.3 locked, ProDOS not to be written (its access byte).
         public let locked: Bool
+        /// ProDOS's dates; nil on DOS 3.3 (it keeps none).
+        public var created: Date? = nil
         public let modified: Date?
         public let content: Content
     }
@@ -226,7 +228,7 @@ public nonisolated struct AppleDisk: Sendable {
                     ? .directory(prodosFiles(image, key: fileKey, contents: contents, seen: &seen))
                     : .data(contents ? prodosData(image, storage: storage, key: fileKey, eof: eof) : [])
                 files.append(File(name: name, type: e[0x10], aux: UInt16(e[0x1F]) | UInt16(e[0x20]) << 8,
-                                  locked: e[0x1E] & 0x02 == 0, modified: date(e[0x21 ... 0x24]),
+                                  locked: e[0x1E] & 0x02 == 0, created: date(e[0x18 ... 0x1B]), modified: date(e[0x21 ... 0x24]),
                                   content: content))
             }
             first = false

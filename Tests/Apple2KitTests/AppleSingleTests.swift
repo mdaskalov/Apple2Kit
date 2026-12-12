@@ -57,6 +57,17 @@ struct AppleSingleTests {
         #expect(mac.fileType == nil && mac.auxType == nil)
     }
 
+    /// What `bytes` writes reads back the same, dates (whole seconds) too.
+    @Test func writtenAndRead() throws {
+        let created = Date(timeIntervalSince1970: 1_000_000_000), modified = Date(timeIntervalSince1970: 1_700_000_000)
+        let file = AppleSingle(name: "GAME", fileType: 0x06, auxType: 0x4000, access: 0x01,
+                               created: created, modified: modified, data: Self.program)
+        let read = try #require(AppleSingle(file.bytes))
+        #expect(read == file && read.isLocked)
+        let plain = try #require(AppleSingle(AppleSingle(data: [1, 2]).bytes))
+        #expect(plain.name == nil && plain.fileType == nil && plain.created == nil && plain.data == [1, 2])
+    }
+
     @Test func notAppleSingle() {
         #expect(AppleSingle(Self.program) == nil)
         #expect(AppleSingle(Array(repeating: 0, count: 64)) == nil)

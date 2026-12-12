@@ -148,7 +148,15 @@ switches, drives, cards – with no clock, sound or UI, also used headless.
 * A binary is the file's bytes alone, as `Data/dsk.py extract` writes it;
   `load` jumps to it as `BRUN` does (RTS: the monitor's `*`).
   Without an address, `load` takes it from the name (`NAME#06XXXX.bin`, which
-  `dsk.py extract` writes), else $0800.
+  `dsk.py extract` writes), else $0800; an AppleSingle file at its aux type.
+* Disk images' files (`Sources/Apple2Kit/FileSystem`): `AppleDisk` reads a
+  DOS 3.3 or ProDOS image's catalog and files (ProDOS's creation and
+  modification dates too); `extract(into:)` writes them as a Mac's: an
+  Applesoft program as `NAME.bas` text, a ProDOS directory as a folder,
+  any other file as AppleSingle (`NAME.txt`, `NAME.bin`) with its name,
+  type, aux type, access and dates. `AppleSingle(name:fileType:auxType:…)`
+  makes one, `bytes` writes it (version 2), `AppleSingle(bytes)` reads one
+  (its File Dates Info entry too).
 
 ### Examples
 

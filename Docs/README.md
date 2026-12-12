@@ -55,6 +55,10 @@ Emulator.md). The aim is simple and readable code, not perfect rendering.
   file's name (`NAME#06XXXX.bin`). An AppleSingle file (cc65's programs)
   is read for its data fork, at its aux type (`AppleSingle`,
   `Apple2.binary(_:named:)`).
+* **Disk files:** `AppleDisk` reads a DOS 3.3 or ProDOS image's files;
+  `extract(into:)` writes them out: Applesoft as `.bas` text, folders for
+  ProDOS directories, the rest as AppleSingle files (`.txt`, `.bin`) with
+  name, type, aux type, access and dates; `AppleSingle.bytes` writes one.
 * **Without ROMs** (`roms: .none`): for a program that needs none (its own
   code, its own disk routines). The screen starts blank, `print` puts text
   on it (a "Loading..."), `load` runs the program at once.
