@@ -165,14 +165,16 @@ final class ScreenUIView: UIView, UIKeyInput {
     }
 
     @objc private func displayFrame(_ link: CADisplayLink) {
-        #if !os(tvOS)
+        #if os(tvOS)
+        updateRemoteJoystick()
+        #else
         if mouseShown != emulator.mouse { mouseCardChanged() }
         #endif
         if let image = emulator.frame(at: link.targetTimestamp, style: style) { layer.contents = image }
     }
 
     @objc private func toggleKeyboard() {
-        if isFirstResponder { resignFirstResponder() } else { becomeFirstResponder() }
+        if isFirstResponder { _ = resignFirstResponder() } else { becomeFirstResponder() }
     }
 
     override var canBecomeFirstResponder: Bool { true }
@@ -181,6 +183,10 @@ final class ScreenUIView: UIView, UIKeyInput {
     /// elsewhere, and a key held stops Fast Disk (and repeats on the //e).
     override func resignFirstResponder() -> Bool {
         emulator.releaseKeys()
+        #if os(tvOS)
+        remoteHeld = []
+        emulator.remoteJoystick = nil
+        #endif
         return super.resignFirstResponder()
     }
     #if os(tvOS)
@@ -195,7 +201,7 @@ final class ScreenUIView: UIView, UIKeyInput {
         } else if context.previouslyFocusedView === self {
             // a press that went down here comes up over there
             emulator.releaseKeys()
-            if isFirstResponder { resignFirstResponder() }
+            if isFirstResponder { _ = resignFirstResponder() }
         }
     }
     #endif
@@ -292,34 +298,25 @@ final class ScreenUIView: UIView, UIKeyInput {
 
     // MARK: hardware keys
 
-    /// The Apple key for a press: a keyboard's, or the Siri Remote's (a
-    /// control key after play/pause).
+    /// The Apple key for a press: a keyboard's, or the Siri Remote's.
     private func ascii(for press: UIPress) -> UInt8? {
         if let key = press.key { return KeyMap.ascii(for: key, lowercase: emulator.typesLowercase) }
         #if os(tvOS)
-        return KeyMap.ascii(for: press.type).map { control && $0 >= 0x40 ? $0 & 0x1F : $0 }
+        return KeyMap.ascii(for: press.type)
         #else
         return nil
         #endif
     }
 
-    /// The Siri Remote's play/pause: Ctrl for its next key.
-    private func isControl(_ press: UIPress) -> Bool {
-        #if os(tvOS)
-        press.key == nil && press.type == .playPause
-        #else
-        false
-        #endif
-    }
 
     /// Takes the presses that are Apple keys or buttons (not given to the
     /// text input then); the rest go on (⌘ shortcuts, Menu).
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         let rest = presses.filter { press in
-            if let key = press.key, let button = KeyMap.button(for: key) {
+            if remoteJoystick(press, down: true) {
+                return false
+            } else if let key = press.key, let button = KeyMap.button(for: key) {
                 emulator.setButton(button, pressed: true)
-            } else if isControl(press) {
-                pressControl(!control)
             } else if let ascii = ascii(for: press) {
                 pressControl(false)
                 emulator.keyDown(ascii, id: id(of: press))
@@ -344,16 +341,69 @@ final class ScreenUIView: UIView, UIKeyInput {
     /// Releases the keys and buttons among `presses`; returns those that aren't ours.
     private func released(_ presses: Set<UIPress>) -> Set<UIPress> {
         presses.filter { press in
+            if remoteJoystick(press, down: false) { return false }
             if let key = press.key, let button = KeyMap.button(for: key) {
                 emulator.setButton(button, pressed: false)
                 return false
             }
-            if isControl(press) { return false }
             guard ascii(for: press) != nil else { return true }
             emulator.keyUp(id: id(of: press))
             return false
         }
     }
+
+    #if os(tvOS)
+    /// The Siri Remote's presses held as the joystick.
+    private var remoteHeld: Set<UIPress.PressType> = []
+    #endif
+
+    /// The Siri Remote as the joystick while it is on and no game controller
+    /// is connected: the clickpad's edges (the arrows) all the way that
+    /// way, a swipe on its touch surface as far as the finger moved from
+    /// where it touched (`updateRemoteJoystick`), play/pause button 0,
+    /// select (the clickpad's centre) button 1.  Returns whether `press`
+    /// was one of these.
+    private func remoteJoystick(_ press: UIPress, down: Bool) -> Bool {
+        #if os(tvOS)
+        let types: Set<UIPress.PressType> = [.upArrow, .downArrow, .leftArrow, .rightArrow, .select, .playPause]
+        guard press.key == nil, types.contains(press.type) else { return false }
+        if down {
+            guard emulator.joystick, emulator.controllerName == nil else { return false }
+            remoteHeld.insert(press.type)
+        } else if remoteHeld.remove(press.type) == nil {
+            return false
+        }
+        updateRemoteJoystick()
+        return true
+        #else
+        false
+        #endif
+    }
+
+    #if os(tvOS)
+    /// The remote's joystick from the presses held and the touch surface
+    /// (its micro gamepad's d-pad, relative to where the finger went down):
+    /// an arrow held wins over the swipe on its axis.  Every display frame.
+    private func updateRemoteJoystick() {
+        var touch = (x: UInt8(128), y: UInt8(128))
+        if isFirstResponder, emulator.joystick, emulator.controllerName == nil,
+           let pad = GCController.controllers().first(where: { $0.extendedGamepad == nil })?.microGamepad {
+            pad.reportsAbsoluteDpadValues = false
+            touch = GameControllers.paddles(x: pad.dpad.xAxis.value, y: pad.dpad.yAxis.value)
+        }
+        guard !remoteHeld.isEmpty || touch != (128, 128) else {
+            if emulator.remoteJoystick != nil { emulator.remoteJoystick = nil }
+            return
+        }
+        func axis(_ low: UIPress.PressType, _ high: UIPress.PressType, _ swiped: UInt8) -> UInt8 {
+            remoteHeld.contains(low) == remoteHeld.contains(high) ? swiped : remoteHeld.contains(low) ? 0 : 255
+        }
+        let joystick = GamePort.Joystick(
+            x: axis(.leftArrow, .rightArrow, touch.x), y: axis(.upArrow, .downArrow, touch.y),
+            buttons: [remoteHeld.contains(.playPause), remoteHeld.contains(.select)])
+        if emulator.remoteJoystick != joystick { emulator.remoteJoystick = joystick }
+    }
+    #endif
 
     /// A press's key, the same as it goes down and up: a keyboard's key
     /// code, else the remote's button.
@@ -363,8 +413,7 @@ final class ScreenUIView: UIView, UIKeyInput {
 
     // MARK: the on-screen keyboard
 
-    /// Ctrl from the key bar (the Siri Remote's play/pause): the next key
-    /// typed is a control key.
+    /// Ctrl from the key bar: the next key typed is a control key.
     private var control = false
 
     private func pressControl(_ on: Bool) {

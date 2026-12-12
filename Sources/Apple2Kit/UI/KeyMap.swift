@@ -108,15 +108,17 @@ enum KeyMap {
 
     #if os(tvOS)
     /// The Siri Remote as many games' keys: the arrows as I, J, K, M (up,
-    /// left, right, down), select as space.  Play/pause isn't one (it is
-    /// Ctrl for the next of these: `ScreenUIView`), nor Menu (it goes back).
+    /// left, right, down), select as return, play/pause as space.  Not
+    /// Menu (it goes back).  With the joystick on and no game controller, these are
+    /// the joystick instead (`ScreenUIView`).
     static func ascii(for press: UIPress.PressType) -> UInt8? {
         switch press {
         case .upArrow: 0x49             // I
         case .leftArrow: 0x4A           // J
         case .rightArrow: 0x4B          // K
         case .downArrow: 0x4D           // M
-        case .select: 0x20
+        case .select: 0x0D
+        case .playPause: 0x20
         default: nil
         }
     }

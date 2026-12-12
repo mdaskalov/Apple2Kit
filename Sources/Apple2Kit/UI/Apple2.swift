@@ -206,6 +206,9 @@ public final class Apple2 {
     public private(set) var videoMode = ""
     /// The game controller playing as the joystick (`GameControllers`); nil: none.
     public private(set) var controllerName: String?
+    /// The Siri Remote as the joystick (tvOS: its arrows and buttons while
+    /// `joystick` is on and no game controller is connected); nil: not held.
+    @ObservationIgnored var remoteJoystick: GamePort.Joystick?
 
     @ObservationIgnored private var lastFrame: CFTimeInterval?
     /// Cycles owed to the clock, fractions included.
@@ -312,7 +315,7 @@ public final class Apple2 {
     /// second is caught up; with `fastDisk` it may run on ahead (`runAhead`).
     func frame(at time: CFTimeInterval, style: Screen.Style) -> CGImage? {
         defer { lastFrame = time }
-        let controller = machine.readGameController(playing: !paused, plugged: joystick)
+        let controller = machine.readGameController(playing: !paused, plugged: joystick, remote: remoteJoystick)
         if controller != controllerName { controllerName = controller }
         if !paused, let last = lastFrame {
             owed += min(max(time - last, 0), 0.1) * Apple2.clock

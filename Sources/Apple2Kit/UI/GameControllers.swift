@@ -48,18 +48,18 @@ public enum GameControllers {
 
 public nonisolated extension Apple2Machine {
     /// The game controller as the joystick (`GameControllers`), its stick
-    /// and buttons while `playing`, else let go; none connected: a
-    /// joystick let go.  Not `plugged`: no joystick at all (a program reads
+    /// and buttons while `playing`, else let go; none connected: `remote`
+    /// (the Siri Remote as the joystick), else a joystick let go.  Not `plugged`: no joystick at all (a program reads
     /// one unplugged as all the way right and down).  Returns the
     /// controller's name; nil: none connected, or not plugged.
     @MainActor @discardableResult
-    func readGameController(playing: Bool = true, plugged: Bool = true) -> String? {
+    func readGameController(playing: Bool = true, plugged: Bool = true, remote: GamePort.Joystick? = nil) -> String? {
         guard plugged else {
             if gamePort.joystick != nil { gamePort.joystick = nil }
             return nil
         }
         let controller = GameControllers.read()
-        let joystick = playing ? controller?.joystick ?? .centre : .centre
+        let joystick = playing ? controller?.joystick ?? remote ?? .centre : .centre
         if gamePort.joystick != joystick { gamePort.joystick = joystick }
         return controller?.name
     }
