@@ -176,8 +176,28 @@ final class ScreenUIView: UIView, UIKeyInput {
     }
 
     override var canBecomeFirstResponder: Bool { true }
+
+    /// Every key up when it loses the keyboard: a key's release would go
+    /// elsewhere, and a key held stops Fast Disk (and repeats on the //e).
+    override func resignFirstResponder() -> Bool {
+        emulator.releaseKeys()
+        return super.resignFirstResponder()
+    }
     #if os(tvOS)
     override var canBecomeFocused: Bool { true }
+
+    /// The keys and the remote's presses while it has the focus: with
+    /// something over it (a menu) they go there, Menu (Back) too.
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        if context.nextFocusedView === self {
+            becomeFirstResponder()
+        } else if context.previouslyFocusedView === self {
+            // a press that went down here comes up over there
+            emulator.releaseKeys()
+            if isFirstResponder { resignFirstResponder() }
+        }
+    }
     #endif
 
     #if !os(tvOS)
