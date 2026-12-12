@@ -254,8 +254,8 @@ public final class Apple2 {
     // MARK: the cards
 
     /// Puts a card of `kind` in `slot` (1-7), or (nil) empties it
-    /// (`Apple2Machine.put`): one of a kind the machine has one of moves
-    /// there.  Where it can't go (not one of the slot's `choices`), nothing
+    /// (`Apple2Machine.put`): the card of the kind moves there – the
+    /// Mockingboard in the lowest slot when both are in.  Where it can't go (not one of the slot's `choices`), nothing
     /// changes.  `cardSlots` follows.
     public func put(_ kind: CardKind?, inSlot slot: Int) {
         machine.put(kind, inSlot: slot)
@@ -456,7 +456,8 @@ public final class Apple2 {
         soundPlayer.stop()
         _ = machine.takeClicks()
         _ = machine.takePSGWrites()
-        soundPlayer.resetMockingboard(registers: machine.mockingboards.flatMap { $0.psgs.map(\.registers) })
+        soundPlayer.resetMockingboard(registers: (machine.mockingboards.flatMap(\.psgs) + machine.phasor.psgs).map(\.registers),
+                                      fast: machine.phasor.isFast ? [4, 5, 6, 7] : [])
         paused = false
         message = nil
         lastFrame = nil

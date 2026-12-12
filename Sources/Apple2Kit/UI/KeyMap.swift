@@ -79,8 +79,7 @@ enum KeyMap {
 
     #if canImport(UIKit) && !os(watchOS)
     /// The Apple key for a hardware keyboard's key; nil: not one (⌘
-    /// shortcuts go to the key commands).  On tvOS esc is Back (the remote's
-    /// Menu; the Simulator's remote sends it too): Ctrl-[ is the Apple's ESC.
+    /// shortcuts go to the key commands).
     static func ascii(for key: UIKey, lowercase: Bool = false) -> UInt8? {
         let flags = key.modifierFlags
         if flags.contains(.command) { return nil }
@@ -90,11 +89,7 @@ enum KeyMap {
         case .keyboardRightArrow: return right
         case .keyboardUpArrow: return up
         case .keyboardDownArrow: return down
-        #if os(tvOS)
-        case .keyboardEscape where !flags.contains(.control): return nil   // Back, as the remote's Menu
-        #else
         case .keyboardEscape: return escape
-        #endif
         case .keyboardTab: return tab
         default: break
         }

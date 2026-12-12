@@ -10,7 +10,7 @@ import Foundation
 /// only; the others go anywhere.  On the //e, slot 3's ROM page is the
 /// internal 80-column firmware's unless a program switches it (SLOTC3ROM).
 public nonisolated enum CardKind: String, CaseIterable, Codable, Sendable, Identifiable {
-    case diskII, hardDisk, mouse, thunderClock, mockingboard
+    case diskII, hardDisk, mouse, thunderClock, mockingboard, phasor
 
     public var id: String { rawValue }
 
@@ -22,11 +22,13 @@ public nonisolated enum CardKind: String, CaseIterable, Codable, Sendable, Ident
         case .mouse: "Mouse Card"
         case .thunderClock: "ThunderClock Plus"
         case .mockingboard: "Mockingboard"
+        case .phasor: "Phasor"
         }
     }
 
     /// How many the machine has: two Mockingboards (four sound chips, 12
-    /// voices – what Ultima V plays at most), one of the others (the
+    /// voices – what Ultima V plays at most), one of the others (a Phasor:
+    /// four sound chips of its own) (the
     /// host's drive status shows one Disk II's and one hard disk's two drives).
     public var count: Int { self == .mockingboard ? 2 : 1 }
 
@@ -49,6 +51,7 @@ public nonisolated enum CardKind: String, CaseIterable, Codable, Sendable, Ident
         case .mouse: MouseCard.slot
         case .thunderClock: ThunderClockCard.slot
         case .mockingboard: MockingboardCard.slots[0]
+        case .phasor: PhasorCard.slot
         }
     }
 }

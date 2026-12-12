@@ -80,7 +80,7 @@ struct ClockTests {
 
     @Test(.enabled(if: hasClockROM, "no ThunderClockPlus.rom")) func theCardIsAThunderClock() throws {
         let m = try ROMs.machine(.apple2Plus, roms: .directory(Self.romDirectory))
-        #expect(m.cards.map(\.slot) == [0, 4, 4, 4, 5, 6, 7])
+        #expect(m.cards.map(\.slot) == [0, 4, 4, 4, 4, 5, 6, 7])
         #expect(!m.thunderClockEnabled && m.cpu.read(0xC500) == 0)
         m.thunderClockEnabled = true
         #expect(m.slots[5] === m.thunderClock)

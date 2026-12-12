@@ -67,6 +67,10 @@ extension Apple2Machine {
         var secondMockingboardEnabled: Bool?
         var secondMockingboard: MockingboardCard?
         var secondMockingboardSlot: Int?
+        /// Nil in a state saved before the Phasor was there: out.
+        var phasorEnabled: Bool?
+        var phasor: PhasorCard?
+        var phasorSlot: Int?
         /// The //e's extended 80-column card; nil in a state saved before it
         /// could be taken out: in.
         var auxCardEnabled: Bool?

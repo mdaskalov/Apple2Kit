@@ -15,11 +15,12 @@ struct CardTests {
 
     @Test func theMachinesCards() {
         let m = Self.machine()
-        #expect(m.cards.map(\.slot) == [0, 4, 4, 4, 6, 7])
-        #expect(m.cards.map(\.name) == ["Language Card", "Mouse Card", "Mockingboard", "Mockingboard", "Disk II",
-                                        "Hard Disk Controller"])
-        #expect(m.cards.map(\.isPlugged) == [true, false, false, false, true, false])
-        #expect(m.cards.map { m.kind(of: $0) } == [nil, .mouse, .mockingboard, .mockingboard, .diskII, .hardDisk])
+        #expect(m.cards.map(\.slot) == [0, 4, 4, 4, 4, 6, 7])
+        #expect(m.cards.map(\.name) == ["Language Card", "Mouse Card", "Mockingboard", "Mockingboard", "Phasor",
+                                        "Disk II", "Hard Disk Controller"])
+        #expect(m.cards.map(\.isPlugged) == [true, false, false, false, false, true, false])
+        #expect(m.cards.map { m.kind(of: $0) } == [nil, .mouse, .mockingboard, .mockingboard, .phasor,
+                                                   .diskII, .hardDisk])
         #expect(m.slots[0] === m.languageCard && m.slots[6] === m.disk && m.slots[4] == nil && m.slots[7] == nil)
         m.plug(m.mouse, true)
         #expect(m.mouseEnabled && m.slots[4] === m.mouse && m.cpu.read(0xC40C) == 0x20)
@@ -142,14 +143,14 @@ struct CardTests {
         let m = Self.machine()
         let card = Card()
         m.insert(card, slot: 2)
-        #expect(card.slot == 2 && card.isPlugged && m.cards.map(\.slot) == [0, 2, 4, 4, 4, 6, 7])
+        #expect(card.slot == 2 && card.isPlugged && m.cards.map(\.slot) == [0, 2, 4, 4, 4, 4, 6, 7])
         #expect(m.cpu.read(0xC200) == 0x33 && m.cpu.read(0xC0A0) == 0x77)
         m.plug(card, false)
         #expect(m.cpu.read(0xC200) == 0 && m.cpu.read(0xC0A0) == 0 && m.cards.contains { $0 === card })
         m.plug(card, true)
         #expect(m.cpu.read(0xC200) == 0x33)
         m.insert(nil, slot: 2)
-        #expect(!card.isPlugged && m.cards.count == 6 && m.cpu.read(0xC200) == 0)
+        #expect(!card.isPlugged && m.cards.count == 7 && m.cpu.read(0xC200) == 0)
     }
 
     /// A host's card takes its slot: the machine's card there comes out, and none goes in.
@@ -170,11 +171,11 @@ struct CardTests {
         m.mouseEnabled = true
         m.hardDiskEnabled = true
         let c = m.copy()
-        #expect(c.cards.map(\.isPlugged) == [false, true, false, false, false, true])
+        #expect(c.cards.map(\.isPlugged) == [false, true, false, false, false, false, true])
         #expect(c.cpu.read(0xD000) == 0xEA && c.slots[4] === c.mouse && c.slots[4] !== m.mouse)
         let other = Self.machine()
         try other.restore(m.state)
-        #expect(other.cards.map(\.isPlugged) == [false, true, false, false, false, true])
+        #expect(other.cards.map(\.isPlugged) == [false, true, false, false, false, false, true])
         #expect(other.slots[0] == nil && other.slots[6] == nil && other.cpu.read(0xC707) == 0x3C)
     }
 
@@ -187,9 +188,11 @@ struct CardTests {
         #expect(m.canPut(.hardDisk, inSlot: 7) && !m.canPut(.hardDisk, inSlot: 6))
         #expect(!m.canPut(.thunderClock, inSlot: 5))         // no clock ROM
         #expect(m.put(.mockingboard, inSlot: 1) && m.put(.mockingboard, inSlot: 3))
-        #expect(!m.canPut(.mockingboard, inSlot: 2) && m.canPut(.mockingboard, inSlot: 1))   // both in; one is there
+        #expect(m.canPut(.mockingboard, inSlot: 2) && m.canPut(.mockingboard, inSlot: 1))   // both in
         #expect(m.put(.mockingboard, inSlot: 1) && m.mockingboards.filter(\.isPlugged).count == 2)
-        #expect(!m.put(.mockingboard, inSlot: 2) && m.slotKinds[2] == nil)
+        #expect(m.put(.mockingboard, inSlot: 2))             // the one in slot 1 moves
+        #expect(m.slotKinds == [nil, nil, .mockingboard, .mockingboard, nil, nil, .diskII, nil])
+        #expect(m.put(.mockingboard, inSlot: 1))             // the one in slot 2 moves back
         #expect(m.put(.diskII, inSlot: 1))                   // moves, the Mockingboard there out
         #expect(m.slotKinds == [nil, .diskII, nil, .mockingboard, nil, nil, nil, nil] && m.disk.slot == 1)
         #expect(m.put(nil, inSlot: 3) && !m.mockingboardEnabled && m.put(nil, inSlot: 5))
@@ -235,15 +238,15 @@ struct CardTests {
         let apple = Apple2(roms: .none)
         #expect(apple.cardSlots == [6: .diskII] && apple.languageCardRemovable)    // the ][+'s: comes out
         #expect(apple.slots.map(\.slot) == Array(1 ... 7))
-        #expect(apple.slots[3].choices == [.diskII, .mouse, .mockingboard])          // slot 4
-        #expect(apple.slots[6].choices == [.diskII, .hardDisk, .mockingboard])       // slot 7
+        #expect(apple.slots[3].choices == [.diskII, .mouse, .mockingboard, .phasor])          // slot 4
+        #expect(apple.slots[6].choices == [.diskII, .hardDisk, .mockingboard, .phasor])       // slot 7
         apple.put(.mouse, inSlot: 4)
         apple.put(.diskII, inSlot: 5)
         apple.put(.mockingboard, inSlot: 2)
         apple.put(.mockingboard, inSlot: 7)
         #expect(apple.mouse && apple.machine.mouseEnabled && apple.machine.disk.slot == 5)
         #expect(apple.cardSlots == [2: .mockingboard, 4: .mouse, 5: .diskII, 7: .mockingboard])
-        #expect(!apple.slots[0].choices.contains(.mockingboard) && apple.slots[1].choices.contains(.mockingboard))
+        #expect(apple.slots[0].choices.contains(.mockingboard) && apple.slots[1].choices.contains(.mockingboard))
         apple.model = .apple2e
         #expect(apple.machine.model == .apple2e && apple.machine.mouseEnabled && apple.machine.slotKinds[5] == .diskII)
         #expect(apple.cardSlots == [2: .mockingboard, 4: .mouse, 5: .diskII, 7: .mockingboard])

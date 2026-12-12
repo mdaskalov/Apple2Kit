@@ -25,7 +25,7 @@ struct Headless {
       --mockingboard               a Mockingboard in slot 4 (5 with --mouse, 2 with --thunderclock as well;
                                    put the others in first)
       --slot N KIND                put a card in slot N (1-7), the one there out: diskII, hardDisk, mouse,
-                                   thunderClock, mockingboard (two of them), or empty; a single card moves
+                                   thunderClock, mockingboard (two of them), phasor, or empty; a single card moves
       --nsc                        a No-Slot Clock under the ROM (needs a driver: NS.CLOCK.SYSTEM)
       --date 'YYYY-MM-DD HH:MM:SS' the clocks' time, from now on (else the host's)
       --prodos-date                print ProDOS's date and time ($BF90-$BF93)
@@ -40,8 +40,9 @@ struct Headless {
       --style color|filled|mono    how --png colours the screen (default color)
       --png PATH                   write the display as a PNG (560 x 384)
       --wav PATH                   write the speaker since the start (or the last --wav) as a WAV
-      --mb-wav PATH                write the Mockingboard since its first write (or the last --mb-wav)
-                                   as a stereo WAV
+      --mb-wav PATH                write the Mockingboards and the Phasor since the start (or the last
+                                   --mb-wav) as a stereo WAV: the sound's stretches, the silences between
+                                   left out; the writes by chip (0-3 Mockingboards, 4-7 Phasor)
       --dump PATH                  write the 64K memory (and PATH.lc: the language card's 16K)
       --save-disk PATH             write drive 1's image with what was written to it
       --save-disk2 PATH            the same for drive 2
@@ -70,6 +71,10 @@ struct Headless {
         var style = Screen.Style.color
         var speaker = SpeakerStream()
         var mockingboard = MockingboardStream()
+        // the sound chips' samples since the last --mb-wav, rendered frame by frame as the app does,
+        // and their writes by chip
+        var mbSamples: [Float] = []
+        var mbWrites = [Int](repeating: 0, count: MockingboardStream.chipCount)
         let start = Date()
         var emulated = 0.0
         func run(_ seconds: Double, until done: () -> Bool = { false }) {
@@ -83,6 +88,9 @@ struct Headless {
                 }
                 left -= slice
                 emulated += Double(slice) / Apple2Machine.clock
+                let writes = machine.takePSGWrites()
+                for w in writes where w.register < PSGWrite.clockRegister { mbWrites[Int(w.chip)] += 1 }
+                mbSamples += mockingboard.samples(writes, upTo: machine.cpu.cycles, lead: 0)
             }
         }
         func disk(_ path: String) -> DiskImage {
@@ -200,9 +208,12 @@ struct Headless {
             case "--mb-wav":
                 let path = value()
                 let writes = machine.takePSGWrites()
-                let samples = mockingboard.samples(writes, upTo: machine.cpu.cycles, quiet: true, lead: 0)
+                for w in writes where w.register < PSGWrite.clockRegister { mbWrites[Int(w.chip)] += 1 }
+                let samples = mbSamples + mockingboard.samples(writes, upTo: machine.cpu.cycles, quiet: true, lead: 0)
                 writeWAV(samples, channels: 2, to: path)
-                print("Mockingboard -> \(path) (\(writes.count) writes, \(String(format: "%.2f", Double(samples.count / 2) / Double(MockingboardStream.sampleRate))) s)")
+                let byChip = mbWrites.enumerated().filter { $0.element > 0 }.map { "chip \($0.offset): \($0.element)" }
+                print("Mockingboard -> \(path) (\(mbWrites.reduce(0, +)) writes\(byChip.isEmpty ? "" : ", " + byChip.joined(separator: ", ")); \(String(format: "%.2f", Double(samples.count / 2) / Double(MockingboardStream.sampleRate))) s)")
+                (mbSamples, mbWrites) = ([], mbWrites.map { _ in 0 })
             case "--dump":
                 let path = value()
                 try? Data(machine.cpu.mem).write(to: URL(fileURLWithPath: path))

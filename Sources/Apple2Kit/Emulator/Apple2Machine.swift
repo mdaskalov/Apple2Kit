@@ -120,6 +120,9 @@ public nonisolated final class Apple2Machine {
     @exclusivity(unchecked) private unowned(unsafe) var servedMockingboard: MockingboardCard
     @exclusivity(unchecked) private unowned(unsafe) var servedSecondMockingboard: MockingboardCard
     @exclusivity(unchecked) private var servesMockingboards = 0
+    /// The Phasor, as `serveCards` asks it while it is in (`servesPhasor`).
+    @exclusivity(unchecked) private unowned(unsafe) var servedPhasor: PhasorCard
+    @exclusivity(unchecked) private var servesPhasor = false
     /// The Disk II's row of switches ($C0n0-$C0nF: 8 + its slot) while it is
     /// in, else -1: `io` goes to it straight.
     @exclusivity(unchecked) private var diskSwitches = 8 + DiskII.slot
@@ -219,6 +222,9 @@ public nonisolated final class Apple2Machine {
         get { mockingboards.contains { $0.isPlugged } }
         set { put(.mockingboard, on: newValue) }
     }
+    /// The Phasor (`PhasorCard`), in the slot it was `put` in, or out: its
+    /// sound chips are 4-7 of `takePSGWrites`.
+    @exclusivity(unchecked) public private(set) var phasor = PhasorCard()
     /// The No-Slot Clock under the ROM (`NoSlotClock`): its state.
     public private(set) var noSlotClock = NoSlotClock()
     /// The No-Slot Clock is there (under the //e's internal ROM, the
@@ -348,6 +354,7 @@ public nonisolated final class Apple2Machine {
         thunderClock = ThunderClockCard(rom: clockROM)
         mockingboards = (0 ..< CardKind.mockingboard.count).map { _ in MockingboardCard() }
         (servedMockingboard, servedSecondMockingboard) = (mockingboards[0], mockingboards[1])
+        servedPhasor = phasor
         isIIe = model.isIIe
         opcodes = Opcode.table(for: model.cpuVariant)
         banks = [UInt8](repeating: 0, count: model.isIIe ? 0x18000 : 0)
@@ -510,6 +517,7 @@ public nonisolated final class Apple2Machine {
             if servedMockingboard.holdsIRQ(at: now) { irq = true }
             if servesMockingboards > 1 && servedSecondMockingboard.holdsIRQ(at: now) { irq = true }
         }
+        if servesPhasor && servedPhasor.holdsIRQ(at: now) { irq = true }
         for card in servedHostCards where card.serve(self) { irq = true }
         if irq { cpu.irq() }
     }
@@ -573,11 +581,11 @@ public nonisolated final class Apple2Machine {
     /// by slot (one out: the slot it was in last, or its usual one): the
     /// language card (0), the mouse card (4), the ThunderClock (5, with its
     /// ROM), the Disk II (6), the hard disk controller (7), the two
-    /// Mockingboards (4 at first) and the host's (`insert`).
+    /// Mockingboards and the Phasor (4 at first) and the host's (`insert`).
     public var cards: [PeripheralCard] {
         let clock: [PeripheralCard] = thunderClock.rom == nil ? [] : [thunderClock]
         // by slot, in this order where two say the same (all but one of them out)
-        return ([languageCard, mouse] + mockingboards + [disk, hardDisk] + clock + hostCards.compactMap { $0 })
+        return ([languageCard, mouse] + mockingboards + [phasor, disk, hardDisk] + clock + hostCards.compactMap { $0 })
             .enumerated().sorted { ($0.element.slot, $0.offset) < ($1.element.slot, $1.offset) }.map(\.element)
     }
 
@@ -589,6 +597,7 @@ public nonisolated final class Apple2Machine {
         if card === mouse { return .mouse }
         if card === thunderClock { return .thunderClock }
         if mockingboards.contains(where: { $0 === card }) { return .mockingboard }
+        if card === phasor { return .phasor }
         return nil
     }
 
@@ -600,6 +609,7 @@ public nonisolated final class Apple2Machine {
         case .mouse: [mouse]
         case .thunderClock: thunderClock.rom == nil ? [] : [thunderClock]
         case .mockingboard: mockingboards
+        case .phasor: [phasor]
         }
     }
 
@@ -609,20 +619,18 @@ public nonisolated final class Apple2Machine {
 
     /// A card of `kind` can go in `slot` (1-7, `put`): it is one of its
     /// slots (`CardKind.slots`), no host's card is in it, and the machine
-    /// has one more of the kind – a Mockingboard not in yet, or the card of a
-    /// kind it has one of, wherever it is (it moves) – or one is there.  None
-    /// for the ThunderClock without its ROM.
+    /// has a card of the kind – one not in yet, else the one in the lowest
+    /// slot, which moves (`put`).  None for the ThunderClock without its ROM.
     public func canPut(_ kind: CardKind, inSlot slot: Int) -> Bool {
         guard kind.slots.contains(slot), hostCards[slot]?.isPlugged != true else { return false }
-        if slotKinds[slot] == kind { return true }
-        let all = cards(of: kind)
-        return kind.count == 1 ? !all.isEmpty : all.contains { !$0.isPlugged }
+        return !cards(of: kind).isEmpty
     }
 
     /// Puts a card of `kind` in `slot` (1-7), or (nil) takes the machine's
     /// card there out: the card in it comes out (a host's stays: then
-    /// nothing happens, false), and one of a kind the machine has one of
-    /// leaves the slot it was in (it moves).  As `plug` does, a card starts
+    /// nothing happens, false), and the card of the kind leaves the slot it
+    /// was in (it moves) – of the Mockingboards, one not in, else the one in
+    /// the lowest slot.  As `plug` does, a card starts
     /// afresh, its disks and images staying.  Programs look for cards as
     /// they start: put before booting (or restart).  False: it can't go
     /// there (`canPut`); a card of the kind there already stays as it is.
@@ -638,7 +646,8 @@ public nonisolated final class Apple2Machine {
         guard canPut(kind, inSlot: slot) else { return false }
         if slotKinds[slot] == kind { return true }
         let all = cards(of: kind)
-        guard let card = kind.count == 1 ? all.first : all.first(where: { !$0.isPlugged }) else { return false }
+        guard let card = all.first(where: { !$0.isPlugged })
+                ?? all.filter(\.isPlugged).min(by: { $0.slot < $1.slot }) else { return false }
         if card.isPlugged { plug(card, false) }
         card.slot = slot
         plug(card, true)
@@ -719,8 +728,9 @@ public nonisolated final class Apple2Machine {
         servesMockingboards = boards.count
         servedMockingboard = boards.first ?? mockingboards[0]
         servedSecondMockingboard = boards.count > 1 ? boards[1] : mockingboards[1]
+        (servedPhasor, servesPhasor) = (phasor, phasor.isPlugged)
         diskSwitches = disk.isPlugged ? 8 + disk.slot : -1
-        servesCards = mouse.isPlugged || !boards.isEmpty || !servedHostCards.isEmpty
+        servesCards = mouse.isPlugged || !boards.isEmpty || servesPhasor || !servedHostCards.isEmpty
         expansionSlots = 0
         for slot in 1 ... 7 where new[slot]?.expansionROM != nil { expansionSlots |= 1 << slot }
         pageRegisterSlots = 0
@@ -849,25 +859,37 @@ public nonisolated final class Apple2Machine {
         return taken
     }
 
-    /// The Mockingboards keep their writes to their sound chips for the
-    /// sound (`MockingboardCard.writes`, `takePSGWrites`), as `clicks` the
-    /// speaker's clicks.
+    /// The Mockingboards and the Phasor keep their writes to their sound
+    /// chips for the sound (`MockingboardCard.writes`, `takePSGWrites`), as
+    /// `clicks` the speaker's clicks.
     public var recordsPSGWrites: Bool {
         get { mockingboard.writes != nil }
-        set { for card in mockingboards { card.writes = newValue ? [] : nil } }
+        set {
+            for card in mockingboards { card.writes = newValue ? [] : nil }
+            phasor.writes = newValue ? [] : nil
+        }
     }
 
-    /// A Mockingboard has writes not yet taken (`takePSGWrites`).
-    public var hasPSGWrites: Bool { mockingboards.contains { $0.writes?.isEmpty == false } }
+    /// A Mockingboard or the Phasor has writes not yet taken (`takePSGWrites`).
+    public var hasPSGWrites: Bool {
+        mockingboards.contains { $0.writes?.isEmpty == false } || phasor.writes?.isEmpty == false
+    }
 
-    /// The Mockingboards' writes to their sound chips since the last call,
-    /// in order (empty unless `recordsPSGWrites`): the first card's chips 0
-    /// and 1, the second's 2 and 3 (`PSGWrite.chip`).
+    /// The Mockingboards' and the Phasor's writes to their sound chips since
+    /// the last call, in order (empty unless `recordsPSGWrites`): the first
+    /// Mockingboard's chips 0 and 1, the second's 2 and 3, the Phasor's 4-7
+    /// (`PSGWrite.chip`).
     public func takePSGWrites() -> [PSGWrite] {
-        let first = mockingboards[0].takeWrites()
         var second = mockingboards[1].takeWrites()
-        guard !second.isEmpty else { return first }
         for i in second.indices { second[i].chip += 2 }
+        var third = phasor.takeWrites()
+        for i in third.indices { third[i].chip += 4 }
+        return Self.merge(Self.merge(mockingboards[0].takeWrites(), second), third)
+    }
+
+    /// `first` and `second`, each in order of their cycles, merged.
+    private static func merge(_ first: [PSGWrite], _ second: [PSGWrite]) -> [PSGWrite] {
+        guard !second.isEmpty else { return first }
         guard !first.isEmpty else { return second }
         var merged: [PSGWrite] = []
         merged.reserveCapacity(first.count + second.count)
@@ -1388,6 +1410,7 @@ public nonisolated final class Apple2Machine {
         c.hardDisk = adopt(hardDisk.copy(), like: hardDisk)
         c.thunderClock = adopt(thunderClock.copy(), like: thunderClock)
         c.mockingboards = mockingboards.map { adopt($0.copy(), like: $0) }
+        c.phasor = adopt(phasor.copy(), like: phasor)
         c.placeCards()
         c.expansionSlot = expansionSlot
         (c.noSlotClockEnabled, c.noSlotClock) = (noSlotClockEnabled, noSlotClock)
@@ -1427,7 +1450,9 @@ public nonisolated final class Apple2Machine {
                      mockingboardEnabled: mockingboards[0].isPlugged, mockingboard: mockingboards[0].copy(),
                      diskIISlot: disk.slot, thunderClockSlot: thunderClock.slot, mockingboardSlot: mockingboards[0].slot,
                      secondMockingboardEnabled: mockingboards[1].isPlugged, secondMockingboard: mockingboards[1].copy(),
-                     secondMockingboardSlot: mockingboards[1].slot, auxCardEnabled: auxCardEnabled,
+                     secondMockingboardSlot: mockingboards[1].slot,
+                     phasorEnabled: phasor.isPlugged, phasor: phasor.copy(), phasorSlot: phasor.slot,
+                     auxCardEnabled: auxCardEnabled,
                      romRAM: romIsRAM ? Data(rom) : nil)
     }
 
@@ -1494,6 +1519,9 @@ public nonisolated final class Apple2Machine {
             restored.slot = saved.2 ?? MockingboardCard.slots[0]
             return restored
         }
+        phasor = adopt(state.phasor?.copy() ?? PhasorCard(), like: phasor)
+        phasor.isPlugged = state.phasorEnabled ?? false
+        phasor.slot = state.phasorSlot ?? PhasorCard.slot
         if state.mockingboardSlot == nil {
             // saved before the cards moved: the first free of 4, 5, 2, else out
             let taken = Set(([mouse, disk, hardDisk, thunderClock] + hostCards.compactMap { $0 }).filter(\.isPlugged).map(\.slot))
@@ -1504,7 +1532,7 @@ public nonisolated final class Apple2Machine {
             }
         }
         // a host's card keeps its slot
-        for card in [disk, hardDisk, mouse, thunderClock] + mockingboards where hostCards[card.slot]?.isPlugged == true {
+        for card in [disk, hardDisk, mouse, thunderClock, phasor] + mockingboards where hostCards[card.slot]?.isPlugged == true {
             card.isPlugged = false
         }
         recordsPSGWrites = recordsPSG

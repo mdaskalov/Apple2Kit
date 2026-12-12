@@ -79,12 +79,13 @@ public final class SoundPlayer {
         scheduleStereo(samples)
     }
 
-    /// The Mockingboards' chips start again from `registers` (the cards',
-    /// `MockingboardCard.psgs`: chips 0-3), what is queued dropped: after a
+    /// The Mockingboards' and the Phasor's chips start again from
+    /// `registers` (the cards' `psgs`: chips 0-7; `fast` at twice the
+    /// clock, `MockingboardStream.reset`), what is queued dropped: after a
     /// pause, a restart or a restored state.
-    public func resetMockingboard(registers: [[UInt8]]) {
+    public func resetMockingboard(registers: [[UInt8]], fast: Set<Int> = []) {
         mockingboardNode.stop()
-        mockingboard.reset(registers: registers)
+        mockingboard.reset(registers: registers, fast: fast)
     }
 
     /// Plays `samples` at once (a whole sound), in place of what the

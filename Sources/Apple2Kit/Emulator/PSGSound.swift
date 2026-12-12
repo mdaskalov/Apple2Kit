@@ -105,15 +105,17 @@ public nonisolated struct PSGRenderer {
     }
 }
 
-/// The Mockingboards' sound chips as the machine runs, in stereo – each
-/// card's first left, its second right (chips 0 and 2 left, 1 and 3 right,
-/// `PSGWrite.chip`): their register writes as they come
+/// The Mockingboards' and the Phasor's sound chips as the machine runs, in
+/// stereo – even chips left, odd ones right (`PSGWrite.chip`; a
+/// Mockingboard's first left, its second right; the Phasor's first VIA's
+/// two left, its second's right): their register writes as they come
 /// (`Apple2Machine.takePSGWrites`), rendered to the cycle up to where the
 /// machine is (`PSGRenderer`), as the speaker's clicks are
 /// (`SpeakerStream`).  Each sample is the average of the ticks in it, the
 /// two cards' summed, with the DC taken out (a high pass at about 35 Hz,
-/// the card's coupling).  The second card's chips are rendered once
-/// they're written to (or `reset` with sound in them).
+/// the card's coupling).  The chips past the first card's are rendered
+/// once they're written to (or `reset` with sound in them); a chip at twice
+/// the clock (`PSGWrite.clockRegister`) ticks twice in a tick.
 ///
 /// A stretch of sound starts with a write, or with the chips sounding
 /// (`PSGRenderer.isAudible`: after `reset(registers:)`), and goes on while
@@ -136,9 +138,13 @@ public nonisolated struct MockingboardStream {
     static let perSample = Apple2Machine.clock / Double(sampleRate)
     private static let pole: Float = 0.995
 
-    private var chips = [PSGRenderer](repeating: PSGRenderer(), count: 4)
-    /// The chips rendered: 2, or 4 once the second card's are used.
-    private var chipsUsed = 2
+    /// The chips: 0-3 the Mockingboards', 4-7 the Phasor's.
+    public static let chipCount = 8
+    private var chips = [PSGRenderer](repeating: PSGRenderer(), count: chipCount)
+    /// The chips rendered (bits 0-7): the first card's, and those written to.
+    private var chipsUsed: UInt8 = 3
+    /// The chips at twice the clock (bits 0-7).
+    private var fastChips: UInt8 = 0
     /// The cycle the samples reach (nil: resting), and the chips' next tick.
     private var position: Double?
     private var nextTick = 0.0
@@ -162,7 +168,7 @@ public nonisolated struct MockingboardStream {
         pending += writes
         let starting = position == nil
         if starting {
-            let audible = chips[..<chipsUsed].contains { $0.isAudible }
+            let audible = isAudible
             guard audible || !pending.isEmpty else { return [] }
             let earliest = Double(now) - Self.reach
             let start = min(max(Double(pending.first?.cycle ?? now), earliest), Double(now))
@@ -199,23 +205,35 @@ public nonisolated struct MockingboardStream {
     }
 
     /// Rests, the chips' registers as `registers` (the cards', a list of 16
-    /// for each chip: 0-3): what was pending is dropped.
-    public mutating func reset(registers: [[UInt8]] = []) {
+    /// for each chip: 0-7), those in `fast` at twice the clock: what was
+    /// pending is dropped.
+    public mutating func reset(registers: [[UInt8]] = [], fast: Set<Int> = []) {
         position = nil
         pending = []
-        chips = [PSGRenderer](repeating: PSGRenderer(), count: 4)
-        chipsUsed = 2
-        for (n, list) in registers.prefix(4).enumerated() {
+        chips = [PSGRenderer](repeating: PSGRenderer(), count: Self.chipCount)
+        chipsUsed = 3
+        fastChips = 0
+        for n in fast where n < Self.chipCount { fastChips |= 1 << n }
+        for (n, list) in registers.prefix(Self.chipCount).enumerated() {
             for (r, value) in list.prefix(16).enumerated() { chips[n].write(r, value) }
-            if n >= 2 && chips[n].isAudible { chipsUsed = 4 }
+            if chips[n].isAudible { chipsUsed |= 1 << n }
         }
     }
 
-    /// `w` into its chip's registers.
+    /// A chip rendered would sound.
+    private var isAudible: Bool {
+        chips.indices.contains { chipsUsed >> $0 & 1 != 0 && chips[$0].isAudible }
+    }
+
+    /// `w` into its chip's registers, or its clock.
     private mutating func write(_ w: PSGWrite) {
-        let n = Int(w.chip) & 3
-        if n >= 2 { chipsUsed = 4 }
-        chips[n].write(Int(w.register), w.value)
+        let n = Int(w.chip) % Self.chipCount
+        chipsUsed |= 1 << n
+        if w.register == PSGWrite.clockRegister {
+            fastChips = w.value > 1 ? fastChips | 1 << n : fastChips & ~(1 << n)
+        } else {
+            chips[n].write(Int(w.register), w.value)
+        }
     }
 
     /// `count` samples from cycle `start`, the pending writes put in at
@@ -232,16 +250,20 @@ public nonisolated struct MockingboardStream {
                     lastActive = nextTick
                     next += 1
                 }
-                left += chips[0].tick()
-                right += chips[1].tick()
-                if chipsUsed > 2 {
-                    left += chips[2].tick()
-                    right += chips[3].tick()
+                var n = 0, used = chipsUsed
+                while used != 0 {
+                    if used & 1 != 0 {
+                        var level = chips[n].tick()
+                        if fastChips >> n & 1 != 0 { level = (level + chips[n].tick()) / 2 }
+                        if n & 1 == 0 { left += level } else { right += level }
+                    }
+                    used >>= 1
+                    n += 1
                 }
                 ticks += 1
                 nextTick += Double(PSGRenderer.cyclesPerTick)
             }
-            if chips[..<chipsUsed].contains(where: \.isAudible) { lastActive = end }
+            if isAudible { lastActive = end }
             let x = (ticks > 0 ? left / ticks : 0, ticks > 0 ? right / ticks : 0)
             output = (x.0 - input.0 + Self.pole * output.0, x.1 - input.1 + Self.pole * output.1)
             input = x

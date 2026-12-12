@@ -276,7 +276,9 @@ struct MockingboardTests {
         #expect(apple.cardSlots == [4: .mouse, 5: .mockingboard, 6: .diskII])
         #expect(apple.machine.slots[5] === apple.machine.mockingboard)
         apple.put(.mockingboard, inSlot: 2)
-        #expect(apple.cardSlots[2] == .mockingboard && !apple.slots[0].choices.contains(.mockingboard))
+        #expect(apple.cardSlots[2] == .mockingboard && apple.slots[0].choices.contains(.mockingboard))
+        apple.put(.mockingboard, inSlot: 1)                 // both in: the one in slot 2 moves
+        #expect(apple.cardSlots == [1: .mockingboard, 4: .mouse, 5: .mockingboard, 6: .diskII])
         apple.mockingboard = false
         #expect(apple.cardSlots == [4: .mouse, 6: .diskII])
     }
