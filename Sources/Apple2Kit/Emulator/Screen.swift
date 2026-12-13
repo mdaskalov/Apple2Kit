@@ -443,7 +443,9 @@ public nonisolated enum Screen {
     /// (a shifted byte's dots with it, `HiresScreen.dots`), black too; the
     /// other dots are transparent.  So the images over each other are that
     /// page.  A hidden dot (`HiresScreen.hidden`) is black in the page and
-    /// transparent in the other groups' images, and so is a dot its layer
+    /// transparent in the other groups' images; a restored one
+    /// (`HiresScreen.restored`) is as it was before in the page and
+    /// transparent there too, and so is a dot its layer
     /// passed through (`HiresScreen.passed`, as the page has it): the host's
     /// drawing between them shows there.  An image is 560 × 2·lines, from the group's first line with a
     /// dot to its last.  The group with layer 0 is opaque, the whole page:
@@ -503,7 +505,7 @@ public nonisolated enum Screen {
             for byte in screen.layers.indices where group.contains(Int(screen.layers[byte])) {
                 first = min(first, byte / n)
                 end = byte / n + 1
-                opacity[byte] = ~(screen.hidden[byte] | screen.passed[byte]) | 0x80
+                opacity[byte] = ~(screen.hidden[byte] | screen.restored[byte] | screen.passed[byte]) | 0x80
             }
             guard first < end else { return nil }
             lines = first ..< end
@@ -695,8 +697,18 @@ nonisolated extension Apple2Machine {
     /// Hi-res page 1 or 2 (`page2`; nil: the one shown) of main memory as a screen, with its bytes' layers.
     public func hiresScreen(page2: Bool? = nil) -> HiresScreen {
         let page2 = page2 ?? displayMode.page2
-        return HiresScreen(ram(), base: page2 ? 0x4000 : 0x2000, layers: byteLayers, hidden: hiddenDots, passed: passedDots,
-                           layersBase: page2 ? 0x2000 : 0)
+        let base = page2 ? 0x4000 : 0x2000, layersBase = base - Apple2Machine.hiresBase
+        let range = layersBase ..< layersBase + 0x2000
+        var hidden = [UInt8](repeating: 0, count: 0x2000), restored = hidden
+        if layersUsed {
+            for i in 0 ..< 0x2000 {
+                let bits = hiddenBits[layersBase + i], byte = cpu.mem[base + i]
+                hidden[i] = bits & byte & 0x7F
+                restored[i] = bits & (~byte | 0x80)
+            }
+        }
+        return HiresScreen(ram(), base: base, layers: Array(byteLayers[range]), hidden: hidden, restored: restored,
+                           passed: Array(passedDots[range]))
     }
 
     /// The text page as text, 24 lines of 40 (the page shown, or page 1;

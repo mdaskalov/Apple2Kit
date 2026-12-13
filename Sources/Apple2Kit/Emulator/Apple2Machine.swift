@@ -283,11 +283,14 @@ public nonisolated final class Apple2Machine {
     /// Layers.swift); `layersUsed`: one may be another's than 0.
     var byteLayers = [UInt8](repeating: 0, count: Apple2Machine.hiresSize)
     var layersUsed = false
-    /// The dots (bits 0-6) of each byte of $2000-$5FFF a hidden layer lit
-    /// (`hiddenLayers`, `hiddenDots(at:)`), byte 0 $2000.
-    var hiddenDots = [UInt8](repeating: 0, count: Apple2Machine.hiresSize)
-    /// `hiddenLayers` by layer number.
+    /// The bits of each byte of $2000-$5FFF shown otherwise than memory has
+    /// them, byte 0 $2000: the dots a hidden layer lit (`hiddenLayers`,
+    /// `hiddenDots(at:)`), and those a see-through one cleared, its palette
+    /// bit if it changed it (`seeThroughLayers`, `restoredBits(at:)`).
+    var hiddenBits = [UInt8](repeating: 0, count: Apple2Machine.hiresSize)
+    /// `hiddenLayers` and `seeThroughLayers` by layer number.
     var layerHidden = [Bool](repeating: false, count: 256)
+    var layerSeeThrough = [Bool](repeating: false, count: 256)
     /// The dots (bits 0-6) of each byte of $2000-$5FFF its layer's code
     /// passed through as they were (`passedDots(at:)`, BitFlow.swift).
     var passedDots = [UInt8](repeating: 0, count: Apple2Machine.hiresSize)
@@ -1383,9 +1386,10 @@ public nonisolated final class Apple2Machine {
         c.cpu.ioPages = restingIOPages            // a copy made inside a native's drawing isn't in it
         c.byteLayers = byteLayers
         c.layersUsed = layersUsed
-        c.hiddenDots = hiddenDots
+        c.hiddenBits = hiddenBits
         c.passedDots = passedDots
         c.layerHidden = layerHidden
+        c.layerSeeThrough = layerSeeThrough
         c.updateFlowTracking()
         // Between a load and its store, the bits the registers hold go on in the copy.
         if flowTracking && c.flowTracking {

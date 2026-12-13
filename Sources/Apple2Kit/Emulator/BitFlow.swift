@@ -45,7 +45,11 @@ nonisolated struct BitFlow {
 
     /// The dots the running instruction stores into the byte at `address`
     /// as they were in it.
-    func passed(at address: Int) -> UInt8 { Int(store.address) == address ? store.mask & 0x7F : 0 }
+    func passed(at address: Int) -> UInt8 { passedBits(at: address) & 0x7F }
+
+    /// The bits, the palette bit too, the running instruction stores into
+    /// the byte at `address` as they were in it.
+    func passedBits(at address: Int) -> UInt8 { Int(store.address) == address ? store.mask : 0 }
 }
 
 nonisolated extension Apple2Machine {

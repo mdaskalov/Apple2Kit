@@ -11,7 +11,11 @@ import MOS6502
 ///
 /// A hidden layer (`Apple2Machine.hiddenLayers`) is in memory as any other,
 /// but its dots aren't shown: the host draws them its own way (a text in a
-/// modern font) between the groups.  A drawing over a byte owns only the
+/// modern font) between the groups.  The dots it lights are black, and so
+/// are those it clears (a text's background).  A see-through layer
+/// (`Apple2Machine.seeThroughLayers`) is a hidden one that shows nothing
+/// of its drawing: each bit its code changes is shown as it was before (a
+/// line drawn across a sprite leaves the sprite whole).  A drawing over a byte owns only the
 /// dots its code changes or sets; those it passes through as they were (a
 /// sprite's mask lets them through, `BitFlow`) stay what they were: hidden
 /// dots hidden, and on a layer over 0 transparent in its group's image, the
@@ -57,10 +61,33 @@ nonisolated extension Apple2Machine {
         }
     }
 
+    /// The hidden layers that show nothing of their drawing (`DrawTarget`,
+    /// above): a bit their code changes, a dot it lights or clears, the
+    /// palette bit, is shown as it was before; the bits a later drawing
+    /// passes through as they were (`BitFlow`) too.  The host draws them.
+    /// Hidden, in `hiddenLayers` or not.  Layer 0 can't be one.
+    public var seeThroughLayers: Set<UInt8> {
+        get { Set(layerSeeThrough.indices.filter { layerSeeThrough[$0] }.map(UInt8.init)) }
+        set {
+            precondition(!newValue.contains(0), "layer 0 can't be see-through")
+            layerSeeThrough = (0 ..< 256).map { newValue.contains(UInt8($0)) }
+        }
+    }
+
     /// The dots (bits 0-6) of the byte at `address` ($2000-$5FFF) a hidden
-    /// layer lit and none has covered since.
+    /// or see-through layer lit and none has covered since: shown black.
     public func hiddenDots(at address: Int) -> UInt8 {
-        hiddenDots[address - Apple2Machine.hiresBase]
+        let offset = address - Apple2Machine.hiresBase
+        return hiddenBits[offset] & cpu.mem[address] & 0x7F
+    }
+
+    /// The bits of the byte at `address` ($2000-$5FFF) a see-through layer
+    /// changed from what is shown (`seeThroughLayers`) and none has covered
+    /// since: the dots (bits 0-6) it cleared, shown lit, and bit 7 if it
+    /// changed the palette bit, shown as before.
+    public func restoredBits(at address: Int) -> UInt8 {
+        let offset = address - Apple2Machine.hiresBase
+        return hiddenBits[offset] & (~cpu.mem[address] | 0x80)
     }
 
     /// The dots (bits 0-6) of the byte at `address` ($2000-$5FFF) its
@@ -72,7 +99,7 @@ nonisolated extension Apple2Machine {
     }
 
     /// Every byte of both pages, or of page 1 or 2, layer 0's again, no
-    /// dot hidden or passed through; the bytes stay as they are.
+    /// bit hidden, restored or passed through; the bytes stay as they are.
     public func clearLayers(page2: Bool? = nil) {
         let range = switch page2 {
         case nil: 0 ..< Apple2Machine.hiresSize
@@ -80,9 +107,9 @@ nonisolated extension Apple2Machine {
         case true?: 0x2000 ..< 0x4000
         }
         byteLayers.withUnsafeMutableBufferPointer { $0[range].update(repeating: 0) }
-        hiddenDots.withUnsafeMutableBufferPointer { $0[range].update(repeating: 0) }
+        hiddenBits.withUnsafeMutableBufferPointer { $0[range].update(repeating: 0) }
         passedDots.withUnsafeMutableBufferPointer { $0[range].update(repeating: 0) }
-        if drawings.isEmpty && layersUsed && !byteLayers.contains(where: { $0 != 0 }) && !hiddenDots.contains(where: { $0 != 0 }) {
+        if drawings.isEmpty && layersUsed && !byteLayers.contains(where: { $0 != 0 }) && !hiddenBits.contains(where: { $0 != 0 }) {
             layersUsed = false
             updateWatchedPages()
             updateFlowTracking()
@@ -130,7 +157,7 @@ nonisolated extension Apple2Machine {
         case .layer(let n):
             drawLayer = n
             restorePages()
-            flowSuspended = layerHidden[Int(n)]
+            flowSuspended = layerHidden[Int(n)] || layerSeeThrough[Int(n)]
             updateFlowTracking()
         case .discard:
             drawLayer = 0

@@ -365,6 +365,33 @@ import Testing
         #expect(m.hiddenDots(at: 0x2001) == 0 && m.passedDots(at: 0x2001) == 0)
     }
 
+    @Test func seeThroughLayer() throws {
+        // A line on see-through layer 1 stores $D5 over the code's own $7F: it clears dots 1, 3
+        // and 5 and sets the palette bit, all shown as before; the dots it lit were lit.
+        let m = machine()
+        m.seeThroughLayers = [1]
+        m.cpu.mem[0x2001] = 0x7F
+        try draw(m, [0xA9, 0xD5, 0x8D, 0x01, 0x20, 0x60], on: 1)                     // LDA #$D5 / STA
+        #expect(m.cpu.mem[0x2001] == 0xD5 && m.layer(at: 0x2001) == 1 && m.seeThroughLayers == [1])
+        #expect(m.restoredBits(at: 0x2001) == 0xAA && m.hiddenDots(at: 0x2001) == 0 && m.copy().restoredBits(at: 0x2001) == 0xAA)
+        #expect(m.hiresScreen(page2: false).showing([0 ... 1]).bytes[1] == 0x7F)
+        // Drawn again the same: nothing changes.  Over a black byte it lights $55: hidden.
+        try draw(m, [0xA9, 0xD5, 0x8D, 0x01, 0x20, 0x60], on: 1)
+        #expect(m.restoredBits(at: 0x2001) == 0xAA)
+        try draw(m, [0xA9, 0x55, 0x8D, 0x02, 0x20, 0x60], on: 1)
+        #expect(m.hiddenDots(at: 0x2002) == 0x55 && m.restoredBits(at: 0x2002) == 0)
+        #expect(m.hiresScreen(page2: false).showing([0 ... 1]).bytes[2] == 0x00)
+        // A sprite on layer 2 with the silhouette $0F passes bits 4 to 7 through: dot 5 and the
+        // palette bit still as before; the byte shown is the sprite's over the code's own $7F.
+        try draw(m, spriteMerge(mask: 0x0F, set: 0x05), on: 2)
+        #expect(m.cpu.mem[0x2001] == 0xD5 && m.restoredBits(at: 0x2001) == 0xA0 && m.passedDots(at: 0x2001) == 0x70)
+        let screen = m.hiresScreen(page2: false)
+        #expect(screen.restored[1] == 0xA0 && screen.showing([0 ... 1, 2 ... 2]).bytes[1] == 0x75)
+        // The code's own drawing that sets the byte takes them back.
+        try draw(m, [0xA9, 0x00, 0x8D, 0x01, 0x20, 0x60])
+        #expect(m.restoredBits(at: 0x2001) == 0 && m.hiddenDots(at: 0x2001) == 0)
+    }
+
     @Test func dotsPassedThroughAreHiddenOnes() throws {
         // The two orders the engine merges in, a mask over the text's $55 on $5F.
         for code in [spriteMerge(mask: 0x0F, set: 0x05), lineMerge(keep: 0xF0, set: 0x05)] {

@@ -249,7 +249,15 @@ Emulator/PageWrites.swift:
   `RAM` too). A plain write makes the byte layer 0's again.
   **Hidden layers** (`hiddenLayers`): in memory as any other, but the
   dots their code lit are the host's to draw (`hiddenDots(at:)`,
-  `HiresScreen.hidden`). **Passed dots** (`passedDots(at:)`,
+  `HiresScreen.hidden`); those it clears are black too (a text's
+  background). **See-through layers** (`seeThroughLayers`, hidden too):
+  their drawing shows nothing – every bit their code changes, a dot lit
+  or cleared, the palette bit, is shown as it was before (lit dots
+  `hiddenDots(at:)`, cleared dots and a changed palette bit
+  `restoredBits(at:)`, `HiresScreen.restored`; a line drawn across a
+  sprite leaves it whole). Both are one mask a byte, the bits shown
+  otherwise than memory has them; a later drawing keeps those it passes
+  through as they were, the others are its own. **Passed dots** (`passedDots(at:)`,
   `HiresScreen.passed`): a drawing over a byte owns only the dots its code
   clears or sets; those it passes through as they were (a sprite's mask
   lets them through) stay what they were – hidden dots hidden, and on a
@@ -270,8 +278,9 @@ Emulator/PageWrites.swift:
   another byte, an instruction a hook may take. It follows the engine's
   every merge (`(old AND keep) OR set`, in either order of the operands);
   it runs while a byte may be another layer's than 0 (`layersUsed`),
-  except as the code draws a hidden layer's (its own dots, those it
-  lights) or `.discard`'s. A host steps the machine with `step()` or
+  except as the code draws a hidden or see-through layer's (its own
+  dots) or `.discard`'s. Without layers none of it runs: the pages aren't
+  watched, no bits followed. A host steps the machine with `step()` or
   `call()` for it, not `cpu.step`/`cpu.call`; a copy of the machine goes
   on with the bits its registers hold. A byte has one layer: the
   dots its layer passed through count as the layers' under the groups
