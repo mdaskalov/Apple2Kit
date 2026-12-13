@@ -261,3 +261,25 @@ blank disk; after `INIT` it boots and runs HELLO.
 
 The image file is never written. The app reads it once, and you choose
 where to save.
+
+## By sector, without the Disk II
+
+A program whose RWTS or block driver is replaced by native code (a hook)
+doesn't need the drive: `DiskSectors` reads any image the kit reads
+(`.dsk`/`.do`/`.po`, `.nib`, `.woz`) into its 560 sectors once
+(`currentSectors`, as `fileData` decodes), kept in DOS order (`data`, a
+`.dsk`'s bytes). A sector is addressed by track and physical sector, the
+number in its address field (`sector(track:physical:)`,
+`offset(track:physical:)`); a program's own sector numbers (DOS 3.3's
+logical sectors, a game's own interleave) are the program's to map. ProDOS
+blocks are two physical sectors of track n / 8 as ProDOS interleaves them
+(`block(_:)`, `offsets(block:)`, `read(block:length:)`).
+
+What is written (`write(_:track:physical:)`, `write(block:_:)`) goes into
+`data` and into the image's nibble track as the Disk II would write it: the
+sector's data field (the one `denibblize` reads) gets the 343 new nibbles,
+each 8 bits long, and the track is dirty. So `fileData()` is the disk in its
+own format: a `.woz` stays a `.woz` (its other tracks' bits untouched), a
+`.po` a `.po`. A write‑protected `.woz`, an unformatted track or a sector
+the track doesn't have refuse the write, and nothing changes
+(`DiskSectorsTests`).

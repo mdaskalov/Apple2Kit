@@ -230,7 +230,7 @@ public final class Apple2 {
     @ObservationIgnored private var diskFiles: [(url: URL, scoped: Bool, writable: Bool)?] = [nil, nil]
 
     /// The disk image files it takes.
-    public static let diskTypes = ["dsk", "do", "po", "nib", "woz"].compactMap { UTType(filenameExtension: $0) }
+    public static let diskTypes = DiskImage.fileExtensions.compactMap { UTType(filenameExtension: $0) }
     /// The hard disk image files it takes (`attachHardDisk`).
     public static let hardDiskTypes = ["hdv", "po", "2mg"].compactMap { UTType(filenameExtension: $0) }
 

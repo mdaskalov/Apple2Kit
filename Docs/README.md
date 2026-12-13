@@ -11,7 +11,7 @@ Emulator.md). The aim is simple and readable code, not perfect rendering.
 |---|---|
 | [../README.md](../README.md) | using the package: the model, the view, an example |
 | [Hardware.md](Hardware.md) | the machine as emulated: memory map, ROMs, soft switches, cards, language card, keyboard, game I/O, the clocks, the mouse, the Mockingboard, the display's memory and character codes |
-| [DiskII.md](DiskII.md) | the Disk II: switches, stepper, the nibble track, 6‑and‑2, sector orders, image formats, the timing model and why, writing |
+| [DiskII.md](DiskII.md) | the Disk II: switches, stepper, the nibble track, 6‑and‑2, sector orders, image formats, the timing model and why, writing; any image by sector (`DiskSectors`) |
 | [HardDisk.md](HardDisk.md) | the hard disk controller: its ROM page, the boot and the slot scan, ProDOS's block driver, `.hdv`/`.2mg`, writing in place |
 | [Emulator.md](Emulator.md) | the code: files, the MOS6502 package, the run loop, sound, inputs, binaries, the headless runner, how to add things (bit‑level timing) |
 | [Natives.md](Natives.md) | a program's memory by name, for a host that runs Swift in place of some of its 6502 code: symbol maps (one a build of the program), fingerprints of a routine's code, `RAM`, symbol files for the debugger |

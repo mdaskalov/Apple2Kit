@@ -29,6 +29,9 @@ public nonisolated struct DiskImage {
     static let nibImageSize = tracks * nibblesPerTrack     // 232960
     static let volume: UInt8 = 254
 
+    /// The file name extensions of the images it reads (`init`).
+    public static let fileExtensions = ["dsk", "do", "po", "nib", "woz"]
+
     public enum Format: String, Sendable, Codable {
         case dos = "DOS order"
         case prodos = "ProDOS order"
@@ -341,24 +344,57 @@ public nonisolated struct DiskImage {
     /// by physical sector.  The track is read twice round, so a field across
     /// its end is found too.
     static func denibblize(_ track: [UInt8], track number: Int) -> [Int: [UInt8]] {
+        var found: [Int: [UInt8]] = [:]
+        for field in dataFields(track, track: number) where found[field.sector] == nil {
+            if let bytes = decode62(field.nibbles) { found[field.sector] = bytes }
+        }
+        return found
+    }
+
+    /// The data fields of a nibble track, in order round it: for each
+    /// address field (D5 AA 96) of this track with a good checksum, the 343
+    /// nibbles after the data field's prologue (D5 AA AD) within the next 64
+    /// nibbles, and where on the track they start.  The track is read twice
+    /// round, so a field across its end is found too (`start` + 343 may
+    /// pass the track's end).
+    static func dataFields(_ track: [UInt8], track number: Int) -> [(sector: Int, start: Int, nibbles: ArraySlice<UInt8>)] {
         let n = track.count
         let ring = track + track
         func decode44(_ i: Int) -> UInt8 { (ring[i] << 1 | 1) & ring[i + 1] }
-        var found: [Int: [UInt8]] = [:]
+        var fields: [(sector: Int, start: Int, nibbles: ArraySlice<UInt8>)] = []
         var i = 0
         while i < n {
             defer { i += 1 }
             guard ring[i] == 0xD5, ring[i + 1] == 0xAA, ring[i + 2] == 0x96 else { continue }
             let (v, t, s, c) = (decode44(i + 3), decode44(i + 5), decode44(i + 7), decode44(i + 9))
             guard v ^ t ^ s == c, Int(t) == number, s < 16 else { continue }
-            // the data field: its prologue within the next 64 nibbles
             var j = i + 11
             while j < i + 75, !(ring[j] == 0xD5 && ring[j + 1] == 0xAA && ring[j + 2] == 0xAD) { j += 1 }
-            guard j < i + 75, j + 3 + 343 <= ring.count,
-                  let bytes = decode62(ring[j + 3 ..< j + 3 + 343]) else { continue }
-            if found[Int(s)] == nil { found[Int(s)] = bytes }
+            guard j < i + 75, j + 3 + 343 <= ring.count else { continue }
+            fields.append((Int(s), j + 3, ring[j + 3 ..< j + 3 + 343]))
         }
-        return found
+        return fields
+    }
+
+    /// Writes physical sector `physical` of track `track` as the Disk II
+    /// would: the data field the sector is read from (`denibblize`: the
+    /// first that reads, else the first there is) gets `bytes`, 6-and-2
+    /// encoded, each nibble 8 bits long.  For a program's own RWTS replaced
+    /// by native code (`DiskSectors`).  False if the disk is write protected
+    /// or the track has no such sector: nothing is written.
+    mutating func write(sector bytes: [UInt8], track: Int, physical: Int) -> Bool {
+        guard !isWriteProtected, bytes.count == DiskImage.sectorSize, (0 ..< DiskImage.tracks).contains(track),
+              let index = trackMap[4 * track] else { return false }
+        let fields = DiskImage.dataFields(nibbles[index], track: track).filter { $0.sector == physical }
+        guard let field = fields.first(where: { DiskImage.decode62($0.nibbles) != nil }) ?? fields.first else { return false }
+        let count = nibbles[index].count
+        for (k, nibble) in DiskImage.encode62(bytes[...]).enumerated() {
+            let p = (field.start + k) % count
+            nibbles[index][p] = nibble
+            if format == .woz { bitLengths[index][p] = 8 }
+        }
+        dirtyTracks.insert(index)
+        return true
     }
 }
 
