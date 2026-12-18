@@ -32,14 +32,18 @@ public final class SoundPlayer {
         #endif
         engine.attach(node)
         engine.attach(mockingboardNode)
+        // `#available` is checked at run time only: an older SDK lacks
+        // `connectNode` altogether, so the compiler must not see it there.
+        #if compiler(>=6.4)
         if #available(macOS 27, iOS 27, tvOS 27, watchOS 27, visionOS 27, *) {
             connected = (try? engine.connectNode(node, to: engine.mainMixerNode, format: format)) != nil
                 && (try? engine.connectNode(mockingboardNode, to: engine.mainMixerNode, format: stereo)) != nil
-        } else {
-            engine.connect(node, to: engine.mainMixerNode, format: format)
-            engine.connect(mockingboardNode, to: engine.mainMixerNode, format: stereo)
-            connected = true
+            return
         }
+        #endif
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        engine.connect(mockingboardNode, to: engine.mainMixerNode, format: stereo)
+        connected = true
     }
 
     /// A stretch of sound goes on: the speaker clicked within the last
@@ -112,11 +116,13 @@ public final class SoundPlayer {
             if !engine.isRunning { try engine.start() }
             node.scheduleBuffer(buffer)
             if !node.isPlaying {
+                #if compiler(>=6.4)
                 if #available(macOS 27, iOS 27, tvOS 27, watchOS 27, visionOS 27, *) {
                     try node.playAudio()
-                } else {
-                    node.play()
+                    return
                 }
+                #endif
+                node.play()
             }
         } catch {
             return

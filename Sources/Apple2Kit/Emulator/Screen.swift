@@ -159,15 +159,19 @@ public nonisolated enum Screen {
                 self = Palette(space: space.model == .rgb ? space : CGColorSpaceCreateDeviceRGB()) { $0 }
                 return
             }
-            self = Palette(space: space) { c in
-                let components = [c & 0xFF, c >> 8 & 0xFF, c >> 16 & 0xFF].map { CGFloat($0) / 255 } + [1]
-                guard let colour = CGColor(colorSpace: srgb, components: components)?
-                        .converted(to: space, intent: .defaultIntent, options: nil),
-                      let k = colour.components, k.count >= 3
-                else { return c }
-                func byte(_ v: CGFloat) -> UInt8 { UInt8((min(max(v, 0), 1) * 255).rounded()) }
-                return rgba(byte(k[0]), byte(k[1]), byte(k[2]))
-            }
+            self = Palette(space: space) { c in Palette.convert(c, from: srgb, to: space) }
+        }
+
+        /// `c` (RGBA in `source`) in `target`; `c` itself if it can't be converted.
+        static func convert(_ c: UInt32, from source: CGColorSpace, to target: CGColorSpace) -> UInt32 {
+            func channel(_ shift: UInt32) -> CGFloat { CGFloat((c >> shift) & 0xFF) / 255 }
+            func byte(_ v: CGFloat) -> UInt8 { UInt8((min(max(v, 0), 1) * 255).rounded()) }
+            let components: [CGFloat] = [channel(0), channel(8), channel(16), 1]
+            guard let colour = CGColor(colorSpace: source, components: components)?
+                    .converted(to: target, intent: .defaultIntent, options: nil),
+                  let k = colour.components, k.count >= 3
+            else { return c }
+            return rgba(byte(k[0]), byte(k[1]), byte(k[2]))
         }
     }
 
