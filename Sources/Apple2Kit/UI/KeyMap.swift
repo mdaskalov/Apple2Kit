@@ -6,6 +6,19 @@ import Carbon
 import UIKit
 #endif
 
+/// A hardware keyboard's layout (`Apple2.keyboardLayout`): the system's,
+/// or a US keyboard's whatever the system's is.  iOS and tvOS only.
+public enum KeyboardLayout: String, CaseIterable, Sendable {
+    case system, us
+
+    public var name: String {
+        switch self {
+        case .system: "System"
+        case .us: "English (US)"
+        }
+    }
+}
+
 /// The host's keys as the Apple's keyboard: ASCII 0-127 (`Apple2.press`).
 enum KeyMap {
     /// The Apple key for a typed character (`characters` as the layout has
@@ -80,7 +93,7 @@ enum KeyMap {
     #if canImport(UIKit) && !os(watchOS)
     /// The Apple key for a hardware keyboard's key; nil: not one (⌘
     /// shortcuts go to the key commands).
-    static func ascii(for key: UIKey, lowercase: Bool = false) -> UInt8? {
+    static func ascii(for key: UIKey, layout: KeyboardLayout = .system, lowercase: Bool = false) -> UInt8? {
         let flags = key.modifierFlags
         if flags.contains(.command) { return nil }
         switch key.keyCode {
@@ -93,9 +106,32 @@ enum KeyMap {
         case .keyboardTab: return tab
         default: break
         }
+        if layout == .us, let (plain, shifted) = usKeys[key.keyCode] {
+            var shift = flags.contains(.shift)
+            if flags.contains(.alphaShift), plain.isLetter { shift.toggle() }
+            return ascii(characters: String(shift ? shifted : plain), ignoringModifiers: String(plain),
+                         control: flags.contains(.control), lowercase: lowercase)
+        }
         return ascii(characters: key.characters, ignoringModifiers: key.charactersIgnoringModifiers,
                      control: flags.contains(.control), lowercase: lowercase)
     }
+
+    /// A US keyboard's keys by position: the key's character and with
+    /// shift.  The keys not here (the keypad's) are read as the system's
+    /// layout has them.
+    private static let usKeys: [UIKeyboardHIDUsage: (Character, Character)] = {
+        var keys: [UIKeyboardHIDUsage: (Character, Character)] = [:]
+        func add(_ first: Int, _ plain: String, _ shifted: String) {
+            for (i, (p, s)) in zip(plain, shifted).enumerated() {
+                if let usage = UIKeyboardHIDUsage(rawValue: first + i) { keys[usage] = (p, s) }
+            }
+        }
+        add(0x04, "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        add(0x1E, "1234567890", "!@#$%^&*()")
+        add(0x2C, " -=[]\\\\;'`,./", " _+{}||:\"~<>?")   // 0x32: the ISO keyboard's key by return
+        add(0x64, "\\", "|")                               // the ISO keyboard's key by left shift
+        return keys
+    }()
 
     /// The left and right ⌥ (alt) as the push buttons 0 and 1.
     static func button(for key: UIKey) -> Int? {

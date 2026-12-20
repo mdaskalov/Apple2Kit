@@ -188,6 +188,10 @@ public final class Apple2 {
     /// on-screen keyboard give capitals, as the unenhanced //e's Applesoft
     /// wants.  The ][ and ][+ type capitals either way.
     public var capsLock = true
+    /// How a hardware keyboard's keys are read on iOS and tvOS: as the
+    /// system's layout gives them, or as a US keyboard's, by key position
+    /// (an English keyboard on a device set up for another language).
+    public var keyboardLayout = KeyboardLayout.system
     /// The keyboard gives lower case: a //e with caps lock off.
     var typesLowercase: Bool { model.isIIe && !capsLock }
     public private(set) var paused = false
