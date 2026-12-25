@@ -1,3 +1,4 @@
+import Foundation
 #if canImport(GameController) && !os(watchOS)
 import GameController
 #endif
@@ -43,7 +44,96 @@ public enum GameControllers {
     }
 
     /// A fifth of the way out.
-    public static let deadZone: Float = 0.2
+    public nonisolated static let deadZone: Float = 0.2
+}
+
+/// How the joystick moves the paddles (`Apple2.joystickMode`).
+public enum JoystickMode: String, CaseIterable, Sendable {
+    /// The paddles where the stick is: back in the middle when let go.
+    case joystick
+    /// The paddles stay where they are left; the stick moves them
+    /// (`PaddleSteering`), the further over the faster.
+    case paddles
+
+    public var name: String {
+        switch self {
+        case .joystick: "Joystick"
+        case .paddles: "Paddles"
+        }
+    }
+}
+
+/// How the joystick steers the paddles (`PaddleSteering`).
+public nonisolated struct PaddleSettings: Equatable, Sendable {
+    /// Paddle steps a second with the stick all the way over.  20: as fast
+    /// as Galaxian's ship follows with all its aliens there (a step a round
+    /// of the game's loop, measured).  A faster paddle gets ahead of the
+    /// ship, which then moves on after the stick is let go.
+    public var fastest: Float = 20
+    /// The curve from the stick's way over to the speed, exponential, 0-1:
+    /// 0.5 a straight line, higher above it (fast soon), lower below it
+    /// (slow for long, fast at the end).
+    public var acceleration: Float = 0.5
+    /// Seconds to go up the curve to the stick's way over: a d-pad, always
+    /// all the way over, starts slowly too.  0: at once.
+    public var rampUp: Float = 0
+    /// How far the paddles go, a part (0-1) of all the way, the same to
+    /// both sides of the middle.  0.49, 65 to 190: Galaxian's ship follows
+    /// from 83 to 190 (measured), so at the screen's right edge the paddle is
+    /// at its end too, and turns back at once.
+    public var range: Float = 0.49
+
+    public init() {}
+
+    /// The positions at the ends of `range`.
+    public var bounds: ClosedRange<Float> {
+        let half = 127.5 * min(max(range, 0), 1)
+        return 127.5 - half ... 127.5 + half
+    }
+
+    /// The part of `fastest` (0-1) at `way` (0-1) along the curve.
+    public func curve(_ way: Float) -> Float {
+        let bend = 5 * (1 - 2 * acceleration)
+        guard abs(bend) > 0.01 else { return way }
+        return (exp(bend * way) - 1) / (exp(bend) - 1)
+    }
+}
+
+/// Paddles that stay where they are left, moved by a joystick
+/// (`JoystickMode.paddles`): the further over the stick is past the dead
+/// zone the faster, as `PaddleSettings` has it.
+public nonisolated struct PaddleSteering: Equatable, Sendable {
+    /// The paddles' positions, 0-255, fractions included.
+    public var x: Float = 128, y: Float = 128
+    /// How far along the curve each axis is, 0-1: positive to the right
+    /// (down), negative to the left (up).
+    private var xWay: Float = 0, yWay: Float = 0
+
+    /// Where the stick counts as all the way over: this far out (0-1, the
+    /// dead zone included), nine tenths of the way.
+    public static let edge: Float = 0.9
+
+    public init() {}
+
+    /// The paddles after `seconds` with the joystick at `stick` (its
+    /// buttons as they are), kept in the settings' `bounds`.  Called every display frame.
+    public mutating func steer(by stick: GamePort.Joystick, settings: PaddleSettings, seconds: Double) -> GamePort.Joystick {
+        let dt = Float(seconds)
+        let bounds = settings.bounds
+        func move(_ position: inout Float, _ way: inout Float, _ paddle: UInt8) -> UInt8 {
+            let over = (Float(paddle) - 127.5) / 127.5
+            let dead = GameControllers.deadZone
+            let target = min(max(abs(over) - dead, 0) / (Self.edge - dead), 1)
+            let sign: Float = over < 0 ? -1 : 1
+            // the other way: from the start of the curve again
+            let before = way * sign > 0 ? abs(way) : 0
+            let now = settings.rampUp > 0 ? min(before + dt / settings.rampUp, target) : target
+            way = sign * now
+            position = min(max(position + sign * settings.fastest * settings.curve(now) * dt, bounds.lowerBound), bounds.upperBound)
+            return UInt8(position.rounded())
+        }
+        return GamePort.Joystick(x: move(&x, &xWay, stick.x), y: move(&y, &yWay, stick.y), buttons: stick.buttons)
+    }
 }
 
 public nonisolated extension Apple2Machine {

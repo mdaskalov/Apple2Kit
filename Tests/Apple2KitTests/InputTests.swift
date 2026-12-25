@@ -233,4 +233,66 @@ import Testing
         apple.mouseButton(down: true)
         #expect(apple.machine.mouse.button)
     }
+
+    /// `stick` held for `seconds`, a display frame at a time.
+    private func hold(_ steering: inout PaddleSteering, _ stick: GamePort.Joystick, _ seconds: Double,
+                      _ settings: PaddleSettings = PaddleSettings()) -> GamePort.Joystick {
+        var paddles = GamePort.Joystick.centre
+        for _ in 0 ..< Int((seconds * 60).rounded()) {
+            paddles = steering.steer(by: stick, settings: settings, seconds: 1.0 / 60)
+        }
+        return paddles
+    }
+
+    private let right = GamePort.Joystick(x: 255, y: 128, buttons: [true, false])
+    private let left = GamePort.Joystick(x: 0, y: 128)
+
+    /// Steering paddles stay put when let go, move slower short of the edge
+    /// and at one speed, the fastest, held there.
+    @Test func paddlesSteeredByTheJoystick() {
+        var steering = PaddleSteering()
+        #expect(hold(&steering, .centre, 1) == .centre)
+        let tap = hold(&steering, right, 0.1)                               // a tap: two steps
+        #expect(tap.x == 130 && tap.y == 128 && tap.buttons == [true, false])
+        #expect(hold(&steering, .centre, 1).x == tap.x)                     // stays put
+        #expect((149 ... 151).contains(hold(&steering, right, 1).x))        // the one speed
+        #expect((189 ... 191).contains(hold(&steering, right, 2).x))
+        #expect((169 ... 171).contains(hold(&steering, left, 1).x))
+        var half = PaddleSteering()
+        let (x, _) = GameControllers.paddles(x: 0.55, y: 0)                 // halfway to the edge: half the speed
+        #expect((137 ... 139).contains(hold(&half, GamePort.Joystick(x: x, y: 128), 1).x))
+        #expect(hold(&steering, right, 10).x == 190)                        // no further than the end
+    }
+
+    /// The acceleration bends the curve up or down, its ends fixed.
+    @Test func paddleAccelerationCurve() {
+        var settings = PaddleSettings()
+        #expect(settings.curve(0.5) == 0.5)
+        var last: Float = -1
+        for acceleration: Float in [0, 0.25, 0.5, 0.75, 1] {
+            settings.acceleration = acceleration
+            #expect(abs(settings.curve(0)) < 0.001 && abs(settings.curve(1) - 1) < 0.001)
+            #expect(settings.curve(0.5) > last)
+            last = settings.curve(0.5)
+        }
+        #expect(last > 0.9)
+    }
+
+    /// The fastest speed, the ramp-up and the range as set.
+    @Test func paddleSettings() {
+        var settings = PaddleSettings()
+        settings.fastest = 100
+        var steering = PaddleSteering()
+        #expect((177 ... 179).contains(hold(&steering, right, 0.5, settings).x))
+        settings.rampUp = 1                                                 // a straight line up: half the way
+        steering = PaddleSteering()
+        #expect((139 ... 142).contains(hold(&steering, right, 0.5, settings).x))
+        settings.rampUp = 0
+        #expect(hold(&steering, right, 5, settings).x == 190)
+        #expect(hold(&steering, left, 0.1, settings).x == 180)              // back at once
+        #expect(hold(&steering, left, 5, settings).x == 65)
+        settings.range = 1
+        #expect(hold(&steering, right, 5, settings).x == 255)
+        #expect(hold(&steering, left, 5, settings).x == 0)
+    }
 }

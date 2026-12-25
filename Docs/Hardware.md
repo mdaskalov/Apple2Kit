@@ -237,6 +237,13 @@ push buttons (`buttons`: the host's keys) and a two‑axis joystick
   connected. Off, nothing is plugged in: a program reads the paddles as all
   the way right and down (some games take that for a joystick held right,
   others for no joystick and use the keys), and a controller is ignored.
+* `Apple2.joystickMode` `.paddles`: the stick steers paddles that stay where
+  they are left (`PaddleSteering`), as `Apple2.paddleSettings` has it: the
+  speed all the way over, the curve up to it, the time to go up it, and how
+  far they go to both sides of the middle (`range`, 0-1). The defaults fit Galaxian: its ship moves a step a round of the
+  game's loop, about 18 a second, which a paddle at 20 steps a second
+  matches (its read loop takes 12 cycles a step, not 11), and only between
+  paddle positions 83 and 190 (a `range` of 0.49 is 65 to 190).
 
 A host's own routine reads them at a cycle of its own: `triggerPaddles(at:)`,
 `paddleRunning(_:at:)`, `readKeyboard(at:)`, `clearKeyStrobe(at:)`.

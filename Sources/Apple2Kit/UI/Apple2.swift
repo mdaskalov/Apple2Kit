@@ -184,6 +184,14 @@ public final class Apple2 {
     /// program reads the paddles as all the way right and down, and a game
     /// controller is left alone.
     public var joystick = true
+    /// How the joystick moves the paddles: as a joystick (back in the
+    /// middle when let go) or steering paddles that stay put.  Changed: the
+    /// paddles start from the middle.
+    public var joystickMode = JoystickMode.joystick {
+        didSet { paddleSteering = PaddleSteering() }
+    }
+    /// How fast and how far the joystick steers the paddles in `JoystickMode.paddles`.
+    public var paddleSettings = PaddleSettings()
     /// Caps lock on the //e's keyboard: the host's keys, `type` and the
     /// on-screen keyboard give capitals, as the unenhanced //e's Applesoft
     /// wants.  The ][ and ][+ type capitals either way.
@@ -210,9 +218,15 @@ public final class Apple2 {
     public private(set) var videoMode = ""
     /// The game controller playing as the joystick (`GameControllers`); nil: none.
     public private(set) var controllerName: String?
+    /// The joystick as a program reads it now, in `JoystickMode.paddles`
+    /// the paddles it steers; nil: none.  Set every display frame it moves
+    /// in: read it in a small view of its own.
+    public private(set) var joystickPosition: GamePort.Joystick?
     /// The Siri Remote as the joystick (tvOS: its arrows and buttons while
     /// `joystick` is on and no game controller is connected); nil: not held.
     @ObservationIgnored var remoteJoystick: GamePort.Joystick?
+    /// The paddles the joystick steers in `JoystickMode.paddles`.
+    @ObservationIgnored private var paddleSteering = PaddleSteering()
 
     @ObservationIgnored private var lastFrame: CFTimeInterval?
     /// Cycles owed to the clock, fractions included.
@@ -321,6 +335,11 @@ public final class Apple2 {
         defer { lastFrame = time }
         let controller = machine.readGameController(playing: !paused, plugged: joystick, remote: remoteJoystick)
         if controller != controllerName { controllerName = controller }
+        if joystickMode == .paddles, let stick = machine.gamePort.joystick {
+            let seconds = lastFrame.map { min(max(time - $0, 0), 0.1) } ?? 0
+            machine.gamePort.joystick = paddleSteering.steer(by: stick, settings: paddleSettings, seconds: seconds)
+        }
+        if machine.gamePort.joystick != joystickPosition { joystickPosition = machine.gamePort.joystick }
         if !paused, let last = lastFrame {
             owed += min(max(time - last, 0), 0.1) * Apple2.clock
             let start = machine.cpu.cycles
